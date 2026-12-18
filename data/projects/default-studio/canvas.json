@@ -2,11 +2,11 @@
   "id": "default-studio",
   "name": "luca效果图",
   "createdAt": "2026-12-18T10:57:49.219Z",
-  "updatedAt": "2026-12-18T12:52:23.270Z",
+  "updatedAt": "2026-12-18T13:12:46.120Z",
   "viewport": {
-    "x": -27.63744806689442,
-    "y": -51.256340667630866,
-    "scale": 0.45279186352988987
+    "x": 20.105732334220534,
+    "y": -57.19812917383456,
+    "scale": 0.4846088066853461
   },
   "nodes": [
     {
@@ -23,8 +23,8 @@
         "strength": 70
       },
       "refNote": "",
-      "x": 280,
-      "y": 978,
+      "x": 244,
+      "y": 1050,
       "width": 227,
       "createdAt": "2026-12-18T11:19:44.298Z"
     },
@@ -36,9 +36,10 @@
       "selectedModel": "banana4k",
       "x": 747,
       "y": 711,
-      "width": 404,
+      "width": 385,
       "createdAt": "2026-12-18T11:19:44.298Z",
-      "status": "done"
+      "status": "done",
+      "promptHeight": 389
     },
     {
       "id": "node_1797595763388_ygx9",
@@ -47,8 +48,8 @@
       "imageUrl": "/projects/default-studio/images/source_1797595763375_f0e3e0.png",
       "imagePath": "/Users/aidiaidi/.gemini/antigravity/scratch/render-canvas/data/projects/default-studio/images/source_1797595763375_f0e3e0.png",
       "refNote": "",
-      "x": 250,
-      "y": 727,
+      "x": 224,
+      "y": 646,
       "width": 293,
       "createdAt": "2026-12-18T12:09:23.388Z"
     },
@@ -59,8 +60,8 @@
       "imageUrl": "/projects/default-studio/images/source_1797596218173_145321.png",
       "imagePath": "/Users/aidiaidi/.gemini/antigravity/scratch/render-canvas/data/projects/default-studio/images/source_1797596218173_145321.png",
       "refNote": "",
-      "x": 246,
-      "y": 458,
+      "x": 224,
+      "y": 367,
       "width": 296,
       "createdAt": "2026-12-18T12:16:58.177Z"
     },
@@ -79,8 +80,8 @@
       "startedAt": "2026-12-18T12:41:07.019Z",
       "estimatedSec": 24,
       "parentId": "node_1797592784296_h",
-      "x": 1294,
-      "y": 535,
+      "x": 1378,
+      "y": 463,
       "width": 520,
       "createdAt": "2026-12-18T12:40:53.417Z",
       "taskId": "task_1797597653417_2fc7d0",
@@ -106,8 +107,8 @@
       "startedAt": "2026-12-18T12:42:07.708Z",
       "estimatedSec": 24,
       "parentId": "node_1797592784296_h",
-      "x": 1247,
-      "y": 1036,
+      "x": 1417,
+      "y": 1034,
       "width": 520,
       "createdAt": "2026-12-18T12:40:53.417Z",
       "taskId": "task_1797597653417_b03f29",
@@ -124,8 +125,8 @@
       "title": "迭代 · Banana 4K · 餐厨视角（纯提示词）",
       "prompt": "厨房的窗户不需要窗帘 不要乱加背板的大理石 ",
       "selectedModel": "banana3",
-      "x": 1966,
-      "y": 571,
+      "x": 2138,
+      "y": 436,
       "width": 463,
       "createdAt": "2026-12-18T12:43:38.826Z",
       "promptHeight": 229,
@@ -146,8 +147,8 @@
       "startedAt": "2026-12-18T12:44:33.062Z",
       "estimatedSec": 20,
       "parentId": "node_1797597818825_106x",
-      "x": 2477,
-      "y": 581,
+      "x": 2920,
+      "y": 383,
       "width": 520,
       "createdAt": "2026-12-18T12:44:19.361Z",
       "taskId": "task_1797597859361_7a140b",

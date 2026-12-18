@@ -72,7 +72,7 @@ function defaultConfig() {
         enabled: false,
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
         apiKey: '',
-        model: 'gemini-2.5-flash-image-preview',
+        model: 'gemini-nano-banana-3',
       },
     },
   };
@@ -593,11 +593,14 @@ async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext 
   return { ok: true, node: targetNode, task };
 }
 
-// Direct Google AI Studio (Gemini Image / Nano Banana) API runner when user configures an API Key
+// Direct Google AI Studio (Nano Banana 1 / 2 / 2.1 / 3) API runner with 1:1 AI Studio Playground controls
 async function runGeminiDirectTask(projectId, task, geminiCfg) {
   const started = Date.now();
   try {
-    const modelName = geminiCfg.model || 'gemini-2.5-flash-image-preview';
+    const modelName = task.modelId || geminiCfg.model || 'gemini-nano-banana-3';
+    const resolution = task.resolution || (task.mode === 'upscale_4k' || task.mode === 'redbox_refine_4k' ? '4K' : '2K');
+    const aspectRatio = task.aspectRatio && task.aspectRatio !== 'auto' ? task.aspectRatio : null;
+    const thinkingLevel = task.thinkingLevel || 'medium';
     const baseUrl = (geminiCfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
     const endpoint = `${baseUrl}/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(geminiCfg.apiKey)}`;
 
@@ -628,23 +631,39 @@ async function runGeminiDirectTask(projectId, task, geminiCfg) {
     }
     parts.push({ text: promptText });
 
-    const callOnce = async () => {
+    const imageConfig = { imageSize: resolution };
+    if (aspectRatio) imageConfig.aspectRatio = aspectRatio;
+    const generationConfig = {
+      responseModalities: ['TEXT', 'IMAGE'],
+      imageConfig,
+    };
+    if (modelName.includes('banana-3') && thinkingLevel) {
+      generationConfig.thinkingConfig = { thinkingLevel };
+    }
+
+    const callOnce = async (genCfg) => {
       const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ role: 'user', parts }],
-          generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+          generationConfig: genCfg,
         }),
       });
       const json = await resp.json().catch(() => ({}));
       return { resp, json };
     };
 
-    let { resp, json } = await callOnce();
+    let { resp, json } = await callOnce(generationConfig);
+    // Graceful fallback if an older model rejects thinkingConfig or 8K imageSize
+    if (!resp.ok && resp.status === 400 && (generationConfig.thinkingConfig || resolution === '8K')) {
+      const fallbackCfg = { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { imageSize: resolution === '8K' ? '4K' : resolution } };
+      if (aspectRatio) fallbackCfg.imageConfig.aspectRatio = aspectRatio;
+      ({ resp, json } = await callOnce(fallbackCfg));
+    }
     if (!resp.ok && (resp.status === 503 || resp.status === 429)) {
       await new Promise((r) => setTimeout(r, 3500));
-      ({ resp, json } = await callOnce());
+      ({ resp, json } = await callOnce(generationConfig));
     }
     if (!resp.ok) {
       throw new Error(json?.error?.message || `Gemini API HTTP ${resp.status}`);
@@ -653,7 +672,7 @@ async function runGeminiDirectTask(projectId, task, geminiCfg) {
     const resParts = json?.candidates?.[0]?.content?.parts || [];
     const imgPart = resParts.find((p) => p.inlineData?.data);
     if (!imgPart) {
-      throw new Error('Google AI Studio 未返回图片（请检查模型名是否支持图像输出，如 gemini-2.5-flash-image-preview 或 gemini-3-pro-image-preview）');
+      throw new Error(`Google AI Studio (${modelName}) 未返回图片，请检查提示词或更换模型`);
     }
 
     const mime = imgPart.inlineData.mimeType || 'image/png';
@@ -666,7 +685,7 @@ async function runGeminiDirectTask(projectId, task, geminiCfg) {
       ext,
       elapsedMs: Date.now() - started,
       tokenCount: tokens,
-      providerLabel: `AI Studio · ${modelName.replace(/-preview$/, '')}`,
+      providerLabel: `${modelName.replace(/^gemini-/, '')} · ${resolution}`,
     });
   } catch (err) {
     await finalizeTaskResult(projectId, task.id, { error: err?.message || 'Gemini 直连生成失败' });
@@ -1202,7 +1221,10 @@ async function handleApi(req, res, parsedUrl) {
           annotations: item.annotations || sourceNode?.annotations || [],
           prompt: item.prompt || hubNode?.prompt || sourceNode?.prompt || '',
           assembledPrompt: item.assembledPrompt || item.prompt || '',
+          modelId: item.modelId || '',
+          resolution: item.resolution || (mode === 'upscale_4k' ? '4K' : '2K'),
           aspectRatio: item.aspectRatio || hubNode?.aspectRatio || sourceNode?.aspectRatio || 'auto',
+          thinkingLevel: item.thinkingLevel || hubNode?.thinkingLevel || 'medium',
           title: item.title || hubNode?.title || sourceNode?.title || '效果图任务',
           createdAt: new Date().toISOString(),
           resultNodeId: placeholderNode.id,

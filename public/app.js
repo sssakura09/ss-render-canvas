@@ -36,10 +36,27 @@ const PROMPT_PRESETS = [
 ];
 
 const MODEL_OPTIONS = [
-  { id: 'banana3', label: 'Banana 3 · 直出效果图（自动上墙）', engine: 'banana4k', mode: 'banana_render' },
-  { id: 'banana4k', label: 'Banana 4K · 超清渲染（一步高精）', engine: 'banana4k', mode: 'upscale_4k' },
-  { id: 'doubao55', label: '豆包 5.5 · 内置右侧工作台', engine: 'doubao55', mode: 'doubao_render' },
-  { id: 'jimeng55', label: '即梦 5.5 · 内置右侧工作台', engine: 'doubao55', mode: 'doubao_render' },
+  { id: 'banana3', label: 'Nano Banana 3 · 旗舰（1K–8K）', modelId: 'gemini-nano-banana-3', engine: 'banana4k', mode: 'banana_render' },
+  { id: 'banana21', label: 'Nano Banana 2.1 · 高效精修', modelId: 'gemini-nano-banana-2.1', engine: 'banana4k', mode: 'banana_render' },
+  { id: 'banana2', label: 'Nano Banana 2 · 快速推敲', modelId: 'gemini-3.1-flash-image', engine: 'banana4k', mode: 'banana_render' },
+  { id: 'banana1', label: 'Nano Banana 1 · 轻量草稿', modelId: 'gemini-2.5-flash-image', engine: 'banana4k', mode: 'banana_render' },
+  { id: 'doubao55', label: '豆包 5.5 · 云端同步 / API', modelId: 'doubao-seedream-5-5', engine: 'doubao55', mode: 'doubao_render' },
+  { id: 'jimeng55', label: '即梦 5.5 · 云端同步 / API', modelId: 'doubao-seedream-5-5', engine: 'doubao55', mode: 'doubao_render' },
+];
+
+const RESOLUTION_OPTIONS = ['1K', '2K', '4K', '8K'];
+const RATIO_OPTIONS = [
+  { id: 'auto', label: 'Auto' },
+  { id: '16:9', label: '16:9' },
+  { id: '4:3', label: '4:3' },
+  { id: '3:4', label: '3:4' },
+  { id: '1:1', label: '1:1' },
+  { id: '9:16', label: '9:16' },
+];
+const THINKING_OPTIONS = [
+  { id: 'minimal', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
 ];
 
 const state = {
@@ -760,7 +777,15 @@ function renderReferenceCard(card, node) {
 
 function renderPromptHubCard(card, node) {
   const { modelNodes, refNode, refEdge } = getHubConnections(node);
+  // Migrate legacy 'banana4k' selection cleanly to banana3 + 4K resolution
+  if (node.selectedModel === 'banana4k') {
+    node.selectedModel = 'banana3';
+    if (!node.resolution) node.resolution = '4K';
+  }
   const selectedModel = node.selectedModel || 'banana3';
+  const resolution = node.resolution || '2K';
+  const aspectRatio = node.aspectRatio || 'auto';
+  const thinkingLevel = node.thinkingLevel || 'medium';
   const statusTag = node.status === 'queued' ? '<span class="node-status-tag">排队中</span>' : '';
   const readyModels = modelNodes.filter((m) => Boolean(m.node.imageUrl));
   const modelCount = modelNodes.length;
@@ -811,6 +836,15 @@ function renderPromptHubCard(card, node) {
   const optionsHtml = MODEL_OPTIONS.map(
     (m) => `<option value="${m.id}" ${selectedModel === m.id ? 'selected' : ''}>${m.label}</option>`
   ).join('');
+  const resHtml = RESOLUTION_OPTIONS.map(
+    (r) => `<option value="${r}" ${resolution === r ? 'selected' : ''}>${r}${r === '2K' ? ' (推敲)' : r === '4K' ? ' (精修)' : ''}</option>`
+  ).join('');
+  const ratioHtml = RATIO_OPTIONS.map(
+    (r) => `<option value="${r.id}" ${aspectRatio === r.id ? 'selected' : ''}>${r.label}</option>`
+  ).join('');
+  const thinkHtml = THINKING_OPTIONS.map(
+    (t) => `<option value="${t.id}" ${thinkingLevel === t.id ? 'selected' : ''}>${t.label}</option>`
+  ).join('');
 
   // Check if any connected input is a downstream rendering that traces back to an original 3D model screenshot
   const tracedOrigins = [];
@@ -857,6 +891,21 @@ function renderPromptHubCard(card, node) {
 
       <select class="hub-model-select" title="选择生图模型">${optionsHtml}</select>
 
+      <div class="hub-params-row">
+        <div class="hub-param-box">
+          <span class="hub-param-label">画质 Resolution</span>
+          <select class="hub-param-select hub-res-select" title="先选 2K 快速推敲，满意再切 4K / 8K">${resHtml}</select>
+        </div>
+        <div class="hub-param-box">
+          <span class="hub-param-label">比例 Ratio</span>
+          <select class="hub-param-select hub-ratio-select" title="画幅比例">${ratioHtml}</select>
+        </div>
+        <div class="hub-param-box">
+          <span class="hub-param-label">思考 Thinking</span>
+          <select class="hub-param-select hub-think-select" title="思考深度">${thinkHtml}</select>
+        </div>
+      </div>
+
       <textarea class="node-prompt" style="${node.promptHeight ? `height:${node.promptHeight}px;max-height:none;` : ''}" placeholder="输入风格、材质、光影要求…">${escapeHtml(node.prompt || '')}</textarea>
 
       <div class="hub-assembled-preview ${refPreview ? '' : 'hidden'}" data-hub-preview>${escapeHtml(refPreview)}</div>
@@ -872,6 +921,21 @@ function renderPromptHubCard(card, node) {
 
   card.querySelector('.hub-model-select').addEventListener('change', (e) => {
     node.selectedModel = e.target.value;
+    scheduleSave();
+  });
+
+  card.querySelector('.hub-res-select').addEventListener('change', (e) => {
+    node.resolution = e.target.value;
+    scheduleSave();
+  });
+
+  card.querySelector('.hub-ratio-select').addEventListener('change', (e) => {
+    node.aspectRatio = e.target.value;
+    scheduleSave();
+  });
+
+  card.querySelector('.hub-think-select').addEventListener('change', (e) => {
+    node.thinkingLevel = e.target.value;
     scheduleSave();
   });
 
@@ -1221,9 +1285,13 @@ async function runPromptHub(hubNode) {
     return;
   }
 
-  // Banana 3 / 4K: Fan out ALL connected model screenshots in ONE simultaneous parallel batch!
+  // Banana 1 / 2 / 2.1 / 3: Fan out ALL connected model screenshots with exact AI Studio Playground params!
+  const chosenRes = hubNode.resolution || '2K';
+  const chosenRatio = hubNode.aspectRatio || 'auto';
+  const chosenThink = hubNode.thinkingLevel || 'medium';
   const batchTasks = readyModels.map((mNode) => {
     const hasAnn = Array.isArray(mNode.annotations) && mNode.annotations.length > 0;
+    const resolvedMode = hasAnn ? 'redbox_refine_4k' : chosenRes === '4K' || chosenRes === '8K' ? 'upscale_4k' : 'banana_render';
     return {
       hubNodeId: hubNode.id,
       sourceNodeId: mNode.id,
@@ -1231,10 +1299,14 @@ async function runPromptHub(hubNode) {
       referenceNodeId: refNode?.imageUrl ? refNode.id : null,
       referenceControls: refNode?.imageUrl ? refNode.refControls : null,
       engine: 'banana4k',
-      mode: hasAnn ? 'redbox_refine_4k' : modelOpt.mode,
+      modelId: modelOpt.modelId || 'gemini-nano-banana-3',
+      resolution: chosenRes,
+      aspectRatio: chosenRatio,
+      thinkingLevel: chosenThink,
+      mode: resolvedMode,
       prompt: hubNode.prompt?.trim() || PROMPT_PRESETS[0].text,
       assembledPrompt: assembled,
-      title: readyModels.length > 1 ? `${mNode.title}` : hubNode.title || mNode.title,
+      title: readyModels.length > 1 ? `${mNode.title} (${chosenRes})` : `${hubNode.title || mNode.title} (${chosenRes})`,
     };
   });
 
@@ -2374,7 +2446,7 @@ function bindEvents() {
     document.getElementById('cfgDoubaoModel').value = state.config.providers?.doubaoApi?.model || 'doubao-seedream-5-5';
     document.getElementById('cfgGeminiKey').value = state.config.providers?.geminiApi?.apiKey || '';
     document.getElementById('cfgGeminiModel').value =
-      state.config.providers?.geminiApi?.model || 'gemini-2.5-flash-image-preview';
+      state.config.providers?.geminiApi?.model || 'gemini-nano-banana-3';
     sModal.classList.remove('hidden');
   });
   document.getElementById('btnCloseSettings').addEventListener('click', () => sModal.classList.add('hidden'));
@@ -2396,7 +2468,7 @@ function bindEvents() {
           },
           geminiApi: {
             apiKey: document.getElementById('cfgGeminiKey').value.trim(),
-            model: document.getElementById('cfgGeminiModel').value.trim() || 'gemini-2.5-flash-image-preview',
+            model: document.getElementById('cfgGeminiModel').value.trim() || 'gemini-nano-banana-3',
           },
         },
       }),

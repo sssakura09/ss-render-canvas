@@ -938,6 +938,30 @@ select option { background: var(--surface-solid); color: var(--text); }
   background: var(--surface-elev);
 }
 
+/* AI Studio Playground-style 3-column Run Settings strip */
+.hub-params-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 5px;
+}
+.hub-param-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.hub-param-label {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  padding-left: 2px;
+}
+.hub-param-select {
+  height: 27px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--surface-input);
+}
+
 .node-prompt {
   width: 100%;
   resize: vertical;
