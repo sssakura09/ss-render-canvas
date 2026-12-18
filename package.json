@@ -1,0 +1,14 @@
+{
+  "name": "render-canvas",
+  "version": "2.0.0",
+  "type": "module",
+  "main": "electron-main.cjs",
+  "description": "Local Infinite Canvas Desktop Studio for Architectural/Interior Renderings (Doubao 5.5 + Nano Banana 4K)",
+  "scripts": {
+    "start": "node server.mjs",
+    "desktop": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^41.0.0"
+  }
+}

@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SS Render Canvas</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Main Workspace Split (Edge-to-Edge Canvas + Collapsible Built-in Doubao Panel) -->
+  <div class="workspace-shell" id="workspaceShell">
+    <div class="canvas-stage" id="canvasStage">
+
+      <!-- Top-Left Floating Island: Brand & Project Switcher -->
+      <header class="island island-tl" id="topbarLeft">
+        <div class="brand">
+          <svg class="brand-mark" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="8" height="8" rx="2"/>
+            <rect x="13" y="3" width="8" height="8" rx="2"/>
+            <rect x="3" y="13" width="8" height="8" rx="2"/>
+            <circle cx="17" cy="17" r="4"/>
+          </svg>
+          <span class="brand-name">SS Render Canvas</span>
+        </div>
+        <span class="sep-v"></span>
+        <select id="projectSelect" class="minimal-select" title="切换客户方案画布"></select>
+        <button id="btnRenameProject" class="icon-btn" title="重命名当前客户方案">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <button id="btnNewProject" class="icon-btn" title="新建客户方案（独立画布）">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </header>
+
+      <!-- Top-Right Floating Island: Doubao Dock, Queue, Export, Theme, Settings -->
+      <div class="island island-tr">
+        <button id="btnDoubaoDock" class="pill-btn" title="同屏打开内置豆包 / 即梦 5.5">
+          <span class="dot dot-cyan"></span>
+          <span>豆包 5.5</span>
+        </button>
+        <button id="btnQueueDrawer" class="pill-btn" title="Banana 3 / 4K 任务队列">
+          <span class="dot dot-gold"></span>
+          <span>队列</span>
+          <span class="count-pill" id="queueBadge">0</span>
+        </button>
+        <span class="sep-v"></span>
+        <button id="btnExportLocal" class="icon-btn" title="批量导出到本地文件夹">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <button id="btnThemeToggle" class="icon-btn" title="切换极简浅色 / 深色画布">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button id="btnSettings" class="icon-btn" title="设置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+
+      <!-- Left Floating Vertical Creation Rail (Huobao-Canvas Style) -->
+      <aside class="island rail-left">
+        <button id="btnNewWorkflow" class="rail-btn rail-btn-primary" title="新建标准出图流（模型 + 参考图 → 提示词）">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <span class="sep-h"></span>
+        <button id="btnUploadModel" class="rail-btn" title="添加模型截图节点">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+        </button>
+        <button id="btnUploadRef" class="rail-btn" title="添加氛围参考图节点">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        </button>
+        <button id="btnAddHub" class="rail-btn" title="添加提示词与模型选择节点">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/></svg>
+        </button>
+        <span class="sep-h"></span>
+        <button id="btnAutoLayout" class="rail-btn" title="自动整理排版">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button id="btnWatchToggle" class="rail-btn" title="监听下载文件夹自动收图">
+          <span class="rail-watch-dot" id="watchDot"></span>
+        </button>
+      </aside>
+
+      <input id="fileInputModel" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
+      <input id="fileInputRef" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
+      <input id="fileInputReplace" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+
+      <!-- Bottom-Left Floating Navigation & Zoom Pill -->
+      <div class="island island-bl">
+        <button id="toolPan" class="icon-btn active" title="空白处直接拖拽平移（默认，按住 Shift 可框选）">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9l-1.5-1.5a2 2 0 0 0-2.8 2.8L7 21h9a4 4 0 0 0 4-4v-6a2 2 0 0 0-2-2z"/></svg>
+        </button>
+        <button id="toolSelect" class="icon-btn" title="框选模式（也可在默认模式下按住 Shift 框选）">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 3l14 9-6.5 1.5L10 20 5 3z"/></svg>
+        </button>
+        <span class="sep-v"></span>
+        <button id="railZoomOut" class="icon-btn" title="缩小">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <span id="zoomLabel" class="zoom-label">100%</span>
+        <button id="railZoomIn" class="icon-btn" title="放大">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button id="railFit" class="icon-btn" title="适应全部卡片 (F)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
+      </div>
+
+      <!-- Bottom-Right Floating Minimap (Huobao-Canvas Style) -->
+      <div class="minimap-box" id="minimapBox" title="画布缩略导航">
+        <canvas id="minimapCanvas" width="168" height="106"></canvas>
+      </div>
+
+      <!-- Infinite Canvas Viewport -->
+      <main id="viewport" class="viewport">
+        <div id="canvasWorld" class="canvas-world">
+          <svg id="edgesLayer" class="edges-layer" width="14000" height="14000"></svg>
+          <div id="nodesLayer" class="nodes-layer"></div>
+        </div>
+        <div id="marqueeBox" class="marquee-box hidden"></div>
+
+        <!-- Minimal Empty State -->
+        <div id="emptyState" class="empty-state hidden">
+          <div class="empty-card">
+            <div class="empty-kicker">INFINITE RENDER STUDIO</div>
+            <h2>拖入模型截图，或创建一条标准出图流</h2>
+            <p>模型截图与氛围参考图连线至提示词节点，自由控制光影与材质参与度，无缝调用内置豆包 5.5 或 Banana 3 / 4K。</p>
+            <div class="empty-actions">
+              <button id="btnEmptyWorkflow" class="btn-solid">新建出图流</button>
+              <button id="btnEmptyUpload" class="btn-outline">上传模型图</button>
+            </div>
+            <div class="empty-tips">
+              <span>滚轮缩放</span>
+              <span>·</span>
+              <span>拖空白平移</span>
+              <span>·</span>
+              <span>Shift + 拖拽框选</span>
+              <span>·</span>
+              <span>Cmd+V 粘贴图片</span>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Bottom-Center Floating Batch Action Capsule -->
+      <div id="batchDock" class="island batch-dock hidden">
+        <span class="batch-count" id="batchCount">已选 0</span>
+        <span class="sep-v"></span>
+        <button id="batchEditPrompt" class="pill-btn">批量改词</button>
+        <select id="batchBananaMode" class="minimal-select">
+          <option value="banana_render">Banana 3 直出</option>
+          <option value="upscale_4k">Banana 4K 放大</option>
+          <option value="photo_enhance_4k">4K 光影增强</option>
+          <option value="redbox_refine_4k">红框局改 + 4K</option>
+        </select>
+        <button id="batchBananaRun" class="btn-solid btn-sm">加入队列</button>
+        <button id="batchCompare" class="pill-btn hidden">对比</button>
+        <button id="batchExport" class="pill-btn">导出</button>
+        <button id="batchDelete" class="icon-btn icon-btn-danger" title="删除选中">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Embedded Built-in Doubao / Jimeng 5.5 Side Panel -->
+    <aside id="doubaoPanel" class="doubao-panel hidden">
+      <div class="doubao-panel-resizer" id="doubaoResizer" title="拖动调整宽度"></div>
+      <div class="doubao-panel-header">
+        <div class="doubao-tabs">
+          <button class="dp-tab active" data-url="https://www.doubao.com/chat/create-image" data-label="豆包 5.5">豆包 AI 创作</button>
+          <button class="dp-tab" data-url="https://jimeng.jianying.com/ai-tool/image/generate" data-label="即梦 5.5">即梦 5.5</button>
+        </div>
+        <div class="doubao-panel-tools">
+          <button id="btnDpReload" class="icon-btn" title="刷新">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button id="btnDpClose" class="icon-btn" title="收起">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="doubao-bridge-bar">
+        <div class="bridge-status-row">
+          <div class="bridge-status">
+            联动节点：<strong id="bridgeTargetName">未选中节点</strong>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <label class="bridge-auto-toggle" title="豆包出图完成后自动云端同步到画布连线（不下载到本地占空间）">
+              <input type="checkbox" id="chkDoubaoAutoSync" checked />
+              <span>云端自动同步</span>
+            </label>
+            <label class="bridge-auto-toggle" title="推送图和词后自动点击生成">
+              <input type="checkbox" id="chkDoubaoAutoSubmit" checked />
+              <span>自动生成</span>
+            </label>
+          </div>
+        </div>
+        <div class="bridge-actions">
+          <button id="btnBridgePushAll" class="bridge-btn bridge-btn-primary">传图 + 填词</button>
+          <button id="btnBridgeSyncLatest" class="bridge-btn" title="立即把右侧豆包刚出的最新大图云端同步到画布">同步最新图</button>
+          <button id="btnBridgeCopyPrompt" class="bridge-btn" style="flex:0 0 auto;padding:0 9px;">复制词</button>
+        </div>
+      </div>
+
+      <div id="doubaoWebviewWrap" class="doubao-webview-wrap"></div>
+    </aside>
+  </div>
+
+  <!-- Right Slide-over Queue & Prompt Drawer -->
+  <aside id="queueDrawer" class="drawer hidden">
+    <div class="drawer-header">
+      <div class="drawer-tabs">
+        <button class="drawer-tab active" data-tab="queue">任务队列</button>
+        <button class="drawer-tab" data-tab="presets">提示词库</button>
+      </div>
+      <button id="btnCloseDrawer" class="icon-btn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div id="tabQueue" class="drawer-body">
+      <div class="agent-dispatch-box">
+        <div class="dispatch-title">Banana 3 / 4K 批量执行</div>
+        <p class="dispatch-desc">所有带模型图、氛围参考度与提示词的 Banana 任务会在此排队。复制指令或直接对我说“处理画布队列”即可并行生成并自动回传画布。</p>
+        <button id="btnCopyBananaCmd" class="btn-solid full-w">复制批量执行指令</button>
+      </div>
+
+      <div class="queue-section-head">
+        <span>任务记录</span>
+        <button id="btnClearDoneTasks" class="btn-link">清理已完成</button>
+      </div>
+      <div id="taskList" class="task-list"></div>
+    </div>
+
+    <div id="tabPresets" class="drawer-body hidden">
+      <p class="preset-hint">点击预设应用到当前选中的提示词节点：</p>
+      <div id="presetList" class="preset-list"></div>
+    </div>
+  </aside>
+
+  <!-- Modal: Red-Box Annotator -->
+  <div id="annotatorModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3>红框局部精修</h3>
+          <p class="modal-sub">框选要修改的局部区域并写明要求，原图无损保留，修改版自动连线生成</p>
+        </div>
+        <button id="btnCloseAnnotator" class="icon-btn">✕</button>
+      </div>
+      <div class="annotator-toolbar">
+        <button class="ann-tool active" data-tool="rect">红框标注</button>
+        <button class="ann-tool" data-tool="arrow">箭头标注</button>
+        <button id="btnAnnUndo" class="pill-btn">撤销</button>
+        <button id="btnAnnClear" class="pill-btn">清空</button>
+        <span class="ann-tip">框选后在右侧写明每个编号的修改要求</span>
+      </div>
+      <div class="annotator-workspace">
+        <div class="annotator-stage" id="annotatorStage">
+          <canvas id="annotatorCanvas"></canvas>
+        </div>
+        <div class="annotator-sidebar">
+          <label>局部修改清单</label>
+          <div id="annotationItems" class="annotation-items"></div>
+          <label style="margin-top:14px;">补充全局要求（可选）</label>
+          <textarea id="annGlobalNote" rows="4" placeholder="例如：保持其余区域与视角不变，输出 4K 建筑摄影质感..."></textarea>
+          <div class="annotator-footer-btns">
+            <button id="btnSaveAnnotationOnly" class="btn-outline full-w">仅保存批注</button>
+            <button id="btnSaveAndQueueBanana" class="btn-solid full-w">保存并生成 4K 精修版</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Before / After 4K Split Compare -->
+  <div id="compareModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3 id="compareTitle">细节前后对比</h3>
+          <p class="modal-sub">拖动分割线对比材质与光影，滚轮放大至 400%</p>
+        </div>
+        <div class="compare-controls">
+          <button id="btnCompareZoomReset" class="pill-btn">100%</button>
+          <button id="btnCompareZoom200" class="pill-btn">200%</button>
+          <button id="btnCloseCompare" class="icon-btn">✕</button>
+        </div>
+      </div>
+      <div class="compare-stage" id="compareStage">
+        <div class="compare-viewport" id="compareViewport">
+          <img id="compareImgBefore" class="compare-img" alt="Before" />
+          <div class="compare-after-wrap" id="compareAfterWrap">
+            <img id="compareImgAfter" class="compare-img" alt="After" />
+          </div>
+          <div class="compare-slider" id="compareSlider">
+            <div class="compare-handle">◀ ▶</div>
+          </div>
+          <span class="compare-tag compare-tag-left" id="compareLabelBefore">原图</span>
+          <span class="compare-tag compare-tag-right" id="compareLabelAfter">精修图</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Batch Prompt Editor -->
+  <div id="batchPromptModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3>批量修改提示词</h3>
+        <button id="btnCloseBatchPrompt" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <label>修改方式</label>
+        <select id="batchPromptAction">
+          <option value="replace">覆盖所选节点提示词</option>
+          <option value="append">追加到末尾</option>
+          <option value="findReplace">关键词查找并替换</option>
+        </select>
+        <div id="batchFindWrap" class="hidden" style="margin-top:8px;">
+          <label>查找内容</label>
+          <input id="batchFindInput" type="text" placeholder="例如：白天自然光" />
+        </div>
+        <label style="margin-top:8px;">提示词内容</label>
+        <textarea id="batchPromptText" rows="5"></textarea>
+        <div class="quick-chips" id="batchQuickChips"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelBatchPrompt" class="btn-outline">取消</button>
+        <button id="btnApplyBatchPrompt" class="btn-solid">应用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-md">
+      <div class="modal-header">
+        <h3>设置</h3>
+        <button id="btnCloseSettings" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>本地批量导出目录</label>
+          <input id="cfgExportDir" type="text" placeholder="~/Desktop/RenderCanvas导出" />
+        </div>
+        <div class="form-group">
+          <label>下载文件夹自动监听（非桌面版备用）</label>
+          <input id="cfgWatchFolder" type="text" placeholder="~/Downloads" />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>内置豆包地址</label>
+            <input id="cfgDoubaoUrl" type="text" />
+          </div>
+          <div class="form-group">
+            <label>内置即梦地址</label>
+            <input id="cfgJimengUrl" type="text" />
+          </div>
+        </div>
+        <details class="optional-api" open>
+          <summary>直连 API 加速（填上后点击「生成效果图」秒级自动出图并显示耗时与 Token）</summary>
+          <div class="form-row" style="margin-top:10px;">
+            <div class="form-group">
+              <label>Google AI Studio API Key（推荐）</label>
+              <input id="cfgGeminiKey" type="password" placeholder="AIzaSy...（填上后点生成直接秒出图）" />
+            </div>
+            <div class="form-group">
+              <label>Gemini 生图模型</label>
+              <input id="cfgGeminiModel" type="text" placeholder="gemini-2.5-flash-image-preview" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>火山方舟豆包 API Key（可选）</label>
+              <input id="cfgDoubaoKey" type="password" placeholder="填上后豆包 5.5 也在画布直出" />
+            </div>
+            <div class="form-group">
+              <label>豆包生图模型 ID</label>
+              <input id="cfgDoubaoModel" type="text" placeholder="doubao-seedream-5-5" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>火山方舟 Base URL</label>
+            <input id="cfgDoubaoBaseUrl" type="text" />
+          </div>
+        </details>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelSettings" class="btn-outline">取消</button>
+        <button id="btnSaveSettings" class="btn-solid">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Create / Rename Client Project -->
+  <div id="projectModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-md" style="width:420px;">
+      <div class="modal-header">
+        <h3 id="projectModalTitle">新建客户方案</h3>
+        <button id="btnCloseProjectModal" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <label id="projectModalLabel">客户 / 方案名称（每个方案独立一块画布）</label>
+        <input id="projectNameInput" type="text" placeholder="例如：张总 · 万科翡翠大平层" />
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button id="btnDeleteProjectInModal" class="btn-outline hidden" style="color:var(--danger);border-color:rgba(248,113,113,0.35);">删除此方案</button>
+        <div style="display:flex;gap:8px;margin-left:auto;">
+          <button id="btnCancelProjectModal" class="btn-outline">取消</button>
+          <button id="btnConfirmProjectModal" class="btn-solid">确定</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
