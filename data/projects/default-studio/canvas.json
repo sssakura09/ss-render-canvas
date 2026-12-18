@@ -2,11 +2,11 @@
   "id": "default-studio",
   "name": "luca效果图",
   "createdAt": "2026-12-18T10:57:49.219Z",
-  "updatedAt": "2026-12-18T14:04:02.589Z",
+  "updatedAt": "2026-12-18T14:13:12.139Z",
   "viewport": {
-    "x": 90.81825335251642,
-    "y": -134.16292011513156,
-    "scale": 0.5498251299363232
+    "x": 364.3146402104942,
+    "y": 224.86037656755136,
+    "scale": 0.4925626505050048
   },
   "nodes": [
     {
@@ -23,8 +23,8 @@
         "strength": 70
       },
       "refNote": "",
-      "x": 244,
-      "y": 1050,
+      "x": -3,
+      "y": 470,
       "width": 227,
       "createdAt": "2026-12-18T11:19:44.298Z"
     },
@@ -34,8 +34,8 @@
       "title": "出图方案 #1",
       "prompt": "意式极简奶油风大平层客厅，低调内敛的大宅质感，无主灯设计，空间干净克制，陈设简约有高级感 光线系统（氛围核心） 主光源：侧窗柔纱帘过滤的柔和漫射天光，午后暖光斜向入射，无硬边阴影，光线均匀包裹空间 辅助光：窗帘灯槽洗墙暖光、内嵌筒灯微亮、无人工打光痕迹 光影逻辑：明暗层次平缓克制，暗部通透有完整细节，高光不溢出不炸光；整体低亮度环境光，氛围感沉静 投影：家具与物体形成边缘柔和的真实物理投影，地面无强烈光斑 材质与色彩体系 色温：3800-4000K 暖调中性光，整体温润沉稳不发灰 摄影与画质标准 中画幅商业空间摄影，Hasselblad X2D 100C，f/8，ISO100，35mm 等效焦段；8K 超清，全景深清晰，透视矫正准确无广角畸变，平视视角，空间纵深感强；原生相机直出质感，超精细材质纹理，无 AI 假平滑感 空间氛围 沉静松弛的静谧大宅感，低调奢华，温润舒适；意式极简结合中古风的温润质感，空间有呼吸感与高级留白 适当加软装配饰 楼梯样式和材质参考图2 但是不要改变楼梯方向",
       "selectedModel": "banana3",
-      "x": 747,
-      "y": 711,
+      "x": 480,
+      "y": 175,
       "width": 385,
       "createdAt": "2026-12-18T11:19:44.298Z",
       "status": "done",
@@ -49,8 +49,8 @@
       "imageUrl": "/projects/default-studio/images/source_1797595763375_f0e3e0.png",
       "imagePath": "/Users/aidiaidi/.gemini/antigravity/scratch/render-canvas/data/projects/default-studio/images/source_1797595763375_f0e3e0.png",
       "refNote": "",
-      "x": 224,
-      "y": 646,
+      "x": -37,
+      "y": -198,
       "width": 293,
       "createdAt": "2026-12-18T12:09:23.388Z"
     },
@@ -61,8 +61,8 @@
       "imageUrl": "/projects/default-studio/images/source_1797596218173_145321.png",
       "imagePath": "/Users/aidiaidi/.gemini/antigravity/scratch/render-canvas/data/projects/default-studio/images/source_1797596218173_145321.png",
       "refNote": "",
-      "x": 224,
-      "y": 367,
+      "x": -40,
+      "y": 114,
       "width": 296,
       "createdAt": "2026-12-18T12:16:58.177Z"
     },
@@ -85,8 +85,8 @@
       "startedAt": "2026-12-18T13:46:29.456Z",
       "estimatedSec": 5,
       "parentId": "node_1797592784296_h",
-      "x": 1242,
-      "y": 651,
+      "x": 949,
+      "y": -52,
       "width": 520,
       "createdAt": "2026-12-18T13:46:29.456Z",
       "taskId": "task_1797601589457_bb0461",
@@ -117,8 +117,8 @@
       "startedAt": null,
       "estimatedSec": 20,
       "parentId": "node_1797592784296_h",
-      "x": 1242,
-      "y": 1101,
+      "x": 920,
+      "y": 400,
       "width": 520,
       "createdAt": "2026-12-18T13:46:29.457Z",
       "taskId": "task_1797601589457_5383eb",
