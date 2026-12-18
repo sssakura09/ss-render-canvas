@@ -174,6 +174,7 @@ button:active { transform: scale(0.96); }
 .icon-btn-danger:hover { color: var(--danger); background: rgba(248, 113, 113, 0.12); }
 
 .rail-btn {
+  position: relative;
   width: 34px;
   height: 34px;
   border-radius: 9px;
@@ -190,7 +191,47 @@ button:active { transform: scale(0.96); }
 .rail-btn-primary:hover {
   background: var(--solid-bg);
   color: var(--solid-text);
-  opacity: 0.9;
+  opacity: 0.92;
+}
+/* Instant Figma/Linear-style floating tooltip to the right of left rail buttons */
+.rail-btn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: calc(100% + 11px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(15, 18, 25, 0.94);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 90;
+  transition: opacity 0.1s ease, transform 0.12s ease;
+}
+.rail-btn[data-tip]::before {
+  content: '';
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  border: 5px solid transparent;
+  border-right-color: rgba(15, 18, 25, 0.94);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 90;
+  transition: opacity 0.1s ease, transform 0.12s ease;
+}
+.rail-btn[data-tip]:hover::after,
+.rail-btn[data-tip]:hover::before {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
 }
 
 .pill-btn {
