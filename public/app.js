@@ -501,7 +501,7 @@ function renderNodes() {
     attachResizeHandles(card, node);
 
     card.addEventListener('pointerdown', (e) => {
-      if (state.spaceDown || e.button === 1) return;
+      if (state.spaceDown || e.button !== 0) return;
       if (e.target.closest('button, input, textarea, select, .port, .ref-chip, .node-upload-placeholder, .resize-handle')) return;
       e.stopPropagation();
 
@@ -1950,19 +1950,28 @@ function bindEvents() {
   });
 
   // =========================================================================
-  // CANVAS NAVIGATION:
-  // 1) Left-click & drag on blank canvas -> PAN directly!
-  // 2) Scroll wheel (plain wheel, no Ctrl needed) -> ZOOM centered on cursor!
-  // 3) Shift + Left-drag on blank (or Select mode) -> Marquee box-select!
+  // UNIFIED CAD/DESIGNER CANVAS NAVIGATION:
+  // 1) Left-click & drag on blank canvas -> Arrow Marquee Box-Select (click cards to edit/drag)
+  // 2) Right-click hold & drag ANYWHERE (outside text inputs) -> Hand Pan canvas!
+  //    (Middle-click drag & Space + Left-drag also pan as trackpad fallbacks)
+  // 3) Scroll wheel (plain wheel) -> Zoom centered on cursor!
   // =========================================================================
+  viewportEl.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('input, textarea')) return;
+    e.preventDefault();
+  });
+
   viewportEl.addEventListener('pointerdown', (e) => {
-    if (e.target !== viewportEl && e.target !== worldEl && e.target !== edgesLayer) return;
+    const inTextInput = Boolean(e.target.closest('input, textarea'));
+    const wantsPan =
+      (e.button === 2 && !inTextInput) ||
+      e.button === 1 ||
+      (state.spaceDown && e.button === 0 && !inTextInput);
 
-    const wantsMarquee = (state.tool === 'select' && !state.spaceDown && e.button === 0) || (e.shiftKey && e.button === 0);
-
-    if (!wantsMarquee) {
-      // Clear selection on simple click if user doesn't drag far; start panning immediately!
+    if (wantsPan) {
+      e.preventDefault();
       viewportEl.classList.add('panning');
+      setUnifiedPanVisual(true);
       dragState = {
         type: 'pan',
         startX: e.clientX,
@@ -1973,6 +1982,10 @@ function bindEvents() {
       };
       return;
     }
+
+    // Left-click on blank canvas -> Arrow Marquee Box-Select!
+    if (e.button !== 0) return;
+    if (e.target !== viewportEl && e.target !== worldEl && e.target !== edgesLayer) return;
 
     if (!e.shiftKey) {
       state.selectedIds.clear();
@@ -2100,10 +2113,8 @@ function bindEvents() {
     if (!dragState) return;
     if (dragState.type === 'pan') {
       viewportEl.classList.remove('panning');
-      if (!dragState.moved) {
-        state.selectedIds.clear();
-        updateSelectionUI();
-      } else {
+      setUnifiedPanVisual(false);
+      if (dragState.moved) {
         scheduleSave();
       }
     } else if (dragState.type === 'nodes') {
@@ -2237,18 +2248,23 @@ function bindEvents() {
   window.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.code === 'Space') state.spaceDown = true;
-    else if (e.key.toLowerCase() === 'h') setTool('pan');
-    else if (e.key.toLowerCase() === 'v') setTool('select');
+    if (e.code === 'Space') {
+      state.spaceDown = true;
+      setUnifiedPanVisual(true);
+    }
     else if (e.key.toLowerCase() === 'f') fitView();
     else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedIds.size > 0) deleteSelectedNodes();
   });
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'Space') state.spaceDown = false;
+    if (e.code === 'Space') {
+      state.spaceDown = false;
+      if (!dragState || dragState.type !== 'pan') setUnifiedPanVisual(false);
+    }
   });
 
-  document.getElementById('toolPan').addEventListener('click', () => setTool('pan'));
-  document.getElementById('toolSelect').addEventListener('click', () => setTool('select'));
+  document.getElementById('toolUnified')?.addEventListener('click', () => {
+    toast('左键：点选 / 拖空白框选 ｜ 右键按住：小手拖拽画布 ｜ 滚轮：缩放', 'info');
+  });
   document.getElementById('railFit').addEventListener('click', fitView);
   document.getElementById('btnAutoLayout').addEventListener('click', autoLayout);
   document.getElementById('railZoomIn').addEventListener('click', () => zoomCenter(1.18));
@@ -2490,11 +2506,9 @@ function bindEvents() {
   window.addEventListener('resize', renderMinimap);
 }
 
-function setTool(t) {
-  state.tool = t;
-  document.getElementById('toolPan').classList.toggle('active', t === 'pan');
-  document.getElementById('toolSelect').classList.toggle('active', t === 'select');
-  viewportEl.classList.toggle('select-mode', t === 'select');
+function setUnifiedPanVisual(isPanning) {
+  document.getElementById('toolIconArrow')?.classList.toggle('hidden', isPanning);
+  document.getElementById('toolIconHand')?.classList.toggle('hidden', !isPanning);
 }
 
 function zoomCenter(factor) {

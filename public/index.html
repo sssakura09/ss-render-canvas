@@ -85,11 +85,9 @@
 
       <!-- Bottom-Left Floating Navigation & Zoom Pill -->
       <div class="island island-bl">
-        <button id="toolPan" class="icon-btn active" title="空白处直接拖拽平移（默认，按住 Shift 可框选）">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9l-1.5-1.5a2 2 0 0 0-2.8 2.8L7 21h9a4 4 0 0 0 4-4v-6a2 2 0 0 0-2-2z"/></svg>
-        </button>
-        <button id="toolSelect" class="icon-btn" title="框选模式（也可在默认模式下按住 Shift 框选）">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 3l14 9-6.5 1.5L10 20 5 3z"/></svg>
+        <button id="toolUnified" class="icon-btn active" title="左键：箭头点选 / 拖空白框选 ｜ 右键按住：小手拖拽画布 ｜ 滚轮：缩放">
+          <svg id="toolIconArrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 3l14 9-6.5 1.5L10 20 5 3z"/></svg>
+          <svg id="toolIconHand" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9l-1.5-1.5a2 2 0 0 0-2.8 2.8L7 21h9a4 4 0 0 0 4-4v-6a2 2 0 0 0-2-2z"/></svg>
         </button>
         <span class="sep-v"></span>
         <button id="railZoomOut" class="icon-btn" title="缩小">
@@ -130,9 +128,9 @@
             <div class="empty-tips">
               <span>滚轮缩放</span>
               <span>·</span>
-              <span>拖空白平移</span>
+              <span>左键框选编辑</span>
               <span>·</span>
-              <span>Shift + 拖拽框选</span>
+              <span>右键按住小手平移</span>
               <span>·</span>
               <span>Cmd+V 粘贴图片</span>
             </div>
