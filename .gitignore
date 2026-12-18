@@ -1,5 +1,6 @@
 node_modules/
 data/config.json
+data/quota_state.json
 .DS_Store
 *.log
 .env

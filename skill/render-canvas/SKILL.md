@@ -1,61 +1,117 @@
 ---
 name: render-canvas
 description: >-
-  SS Render Canvas local infinite canvas desktop studio (Electron + Node) for architectural and
-  interior design renderings: multi-model batch fan-in + atmosphere reference image (lighting,
-  mood, material, weight controls) + linear upstream root-model lineage backtracing -> built-in
-  Doubao/Jimeng 5.5 cloud auto-sync panel OR zero-chat sequential Nano Banana 3 / 4K rendering &
-  red-box local refinement via Antigravity's built-in image-generator. Use when the user asks to
-  open their rendering canvas ("打开效果图画板" / "打开 SS Render Canvas"), process queued Banana
-  tasks ("处理画布队列"), add features, or export renderings locally.
+  Local infinite canvas desktop studio (Electron + Node) for architectural/interior renderings:
+  Model Screenshot + Atmosphere Reference Image (with fine-grained lighting/mood/material/weight
+  controls) wired into Prompt & Model Hub -> Built-in persistent-login Doubao/Jimeng 5.5 side panel
+  (auto-captures downloads straight onto canvas) OR zero-card Dual-Tier Nano Banana auto-rendering
+  (Priority 1: Antigravity built-in image-generator; Priority 2: Automatic failover to AI Studio Web
+  Playground side-browser auto-pilot with exact Model/Resolution/Ratio/Thinking controls). Use when
+  the user asks to open their rendering canvas ("打开效果图画板" / "启动桌面画板"), process queued
+  Banana tasks ("处理画布队列"), add features, or export renderings locally.
 ---
 
-# SS Render Canvas 桌面版效果图画板 Skill
+# SS Render Canvas 桌面版效果图画板 Skill（免绑卡双通道自动接力）
 
-应用路径自动读取 `~/.render-canvas-dir`（默认 `~/.gemini/antigravity/scratch/render-canvas`），本地数据服务端口 `http://127.0.0.1:43288`。
+项目位于 `/Users/aidiaidi/.gemini/antigravity/scratch/render-canvas`（本地数据服务端口 `http://127.0.0.1:43288`）。
 
----
-
-## 1. 启动画板并开启「零聊天全自动监听」（默认流程）
-
-当用户说“打开效果图画板”时，同时执行两件事：
-1. 启动桌面版 App（`IsDaemon: true`）：
-```bash
-APP_DIR=$(cat ~/.render-canvas-dir 2>/dev/null || echo "$HOME/.gemini/antigravity/scratch/render-canvas")
-cd "$APP_DIR" && npm run desktop
-```
-2. 挂载事件驱动监听脚本（`IsDaemon: false`，`WaitMsBeforeAsync: 500`）：
-```bash
-node ~/.gemini/config/skills/render-canvas/scripts/watch_next_task.mjs
-```
-该脚本通过本地 SSE（`?role=agent`）静默等待，用户在画布里点生成/改词/画红框时自动唤醒 Antigravity 接单出图；每次跑完一批后请重新挂载 `watch_next_task.mjs`。
+核心节点连线流：
+`[模型截图] + [氛围参考图（光影/氛围/材质/软装勾选 + 强度%）] ──▶ [提示词 & 模型选择节点] ──▶ [效果图 v1/v2] ──▶ [红框局改 / 4K放大]`
 
 ---
 
-## 2. 处理 Banana 3 / 4K / 红框精修队列（顺序防 503 + 线性溯源）
+## 1. 启动画板并开启「零聊天全自动监听」（推荐默认流程）
 
-### Step 1：读取待处理任务
+当用户说“打开效果图画板”时，同时做两件事：
+1. 启动桌面版 App（设置 `IsDaemon: true`）：
 ```bash
-node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs list-pending [projectId]
+cd /Users/aidiaidi/.gemini/antigravity/scratch/render-canvas && npm run desktop
 ```
-关键字段：
-- `sourceImagePath`：当前底图（首次为模型图；迭代/局改为上一版效果图）
-- `originModelImagePath`：**自动线性溯源出的最原始 3D/CAD 模型截图**（如非空且不等于 `sourceImagePath`，必须同时传入作 Ground Truth 核对真实结构与构件！）
-- `referenceImagePath` & `referenceControls`：氛围参考图及参与维度 `{ lighting, atmosphere, material, furniture, strength }`
-- `annotatedImagePath` & `annotations`：红框定位图与标注修改清单
+2. 挂载事件驱动监听脚本（设置 `IsDaemon: false`、`WaitMsBeforeAsync: 500`）：
+```bash
+node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/watch_next_task.mjs
+```
+该脚本通过本地 SSE（`?role=agent`）静默等待（零轮询、零 CPU 占用），用户在画布上改完提示词或画完红框点击「生成效果图」时，脚本立即退出并唤醒 Antigravity 自动出图回传，**用户全程只需在画布页面等待出图**；每次出图完成后请重新挂载一次 `watch_next_task.mjs` 保持无缝连贯。
 
-### Step 2：严格顺序接力渲染（严防 503 并发报错）
-- 多张任务时**逐张顺序接力**：每次只调用一个 `image-generator`，完成后推回画布再启动下一张。
-- 每张开始前先执行：
-```bash
-node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs start <projectId> <taskId> 24
-```
-- **线性迭代与防幻觉铁律**：若存在 `originModelImagePath`，必须同时传入 `sourceImagePath`（保留已确认光影氛围）和 `originModelImagePath`（核对原始模型真实结构，消除幻觉多余元素）。
-- **参考图边界铁律**：严格按 `referenceControls` 控制是否提取光影、氛围、材质、软装及强度百分比。
-- **红框局改铁律**：同时传入干净底图与红框定位图，**输出图绝不能出现红框或数字编号**。
+---
 
-### Step 3：实时推送显影回画布
+## 2. 免绑卡双通道智能路由（Antigravity 内置优先 → 耗尽自动切换 AI Studio 网页接力）
+
+当监听被唤醒或用户说“处理画布队列”时，按以下双通道顺序执行：
+
+### Step 1：读取待处理任务 & 检查内置额度冷却状态
 ```bash
-node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs complete <projectId> <taskId> <generatedImagePath> "<卡片标题>"
+node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs list-pending [projectId]
 ```
-失败时调用 `fail` 子命令。全部完成后重新挂载 `watch_next_task.mjs`。
+
+检查返回结果中的：
+- `quota.builtinAvailable`（`true` 表示内置额度可用；`false` 表示内置额度正处于冷却倒计时中，直接跳至 **Priority 2**，不浪费时间撞 429）。
+- `bananaTasks` 数组，每个任务包含：
+  - `id`、`mode`（`banana_render` | `upscale_4k` | `photo_enhance_4k` | `redbox_refine_4k`）
+  - `modelId`（`gemini-nano-banana-3` | `gemini-nano-banana-2.1` | `gemini-3.1-flash-image` | `gemini-2.5-flash-image`）
+  - `resolution`（`1K` | `2K` | `4K` | `8K`）、`aspectRatio`、`thinkingLevel`（`low` | `medium` | `high`）
+  - `sourceImagePath`（当前底图）、`originModelImagePath`（自动线性溯源的最原始 3D/CAD 模型截图）、`referenceImagePath`（氛围参考图）、`annotatedImagePath` & `annotations`（红框批注）
+  - `prompt` & `assembledPrompt`
+
+> **重要并发防 503 策略**：当同一批次包含 2 张以上任务时，**严格逐张顺序接力执行**（每张完成并推回画布后再发起下一张）。
+
+---
+
+### Step 2A：Priority 1 — 优先使用 Antigravity 内置 `image-generator` 免费额度
+若 `quota.builtinAvailable === true`：
+1. 先标记任务开始：
+   ```bash
+   node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs start <projectId> <taskId> 22 "Antigravity 内置额度优先渲染中"
+   ```
+2. 调用 `invoke_subagent`（`TypeName: "image-generator"`），严格遵守以下生图铁律：
+   - **线性溯源防幻觉铁律**：若 `originModelImagePath` 非空且不等于 `sourceImagePath`，**必须同时传入 `sourceImagePath`（上一版效果图）与 `originModelImagePath`（最原始模型截图）**，明确后者为结构与构件的唯一 Ground Truth，严禁保留或凭空添加与原模型矛盾的元素。
+   - **双图参考控制**：若存在 `referenceImagePath`，严格按照 `referenceControls`（`lighting`/`atmosphere`/`material`/`furniture`/`strength`%）写明只借用光影氛围还是同步材质。
+   - **红框局改**：若 `mode === "redbox_refine_4k"`，同时传入干净底图与 `annotatedImagePath`，严禁输出图中出现红框、箭头或编号。
+3. **成功时**：直接跳到 **Step 3** 推回画布。
+4. **若返回 `429 RESOURCE_EXHAUSTED`（额度用完）**：
+   - 立刻记录冷却时间（按报错中的重置分钟数，默认 180 分钟）：
+     ```bash
+     node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs set-cooldown <minutes> "429 RESOURCE_EXHAUSTED"
+     ```
+   - **不要把卡片标为失败！** 直接无缝转入 **Step 2B（Priority 2）** 自动接力出图！
+
+---
+
+### Step 2B：Priority 2 — 自动切换「侧边 AI Studio 网页版」全自动接力出图（0 绑卡，吃 Google AI Pro 网页大额度）
+当 `quota.builtinAvailable === false` 或 Step 2A 刚触发 429 时执行：
+
+1. 先更新画布卡片实时阶段状态（让用户看到无缝自动接力，而不是报错）：
+   ```bash
+   node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs stage <projectId> <taskId> "内置额度冷却中 · 已自动切换 AI Studio 网页端 (${resolution})" 38
+   ```
+2. **准备待上传图片到浏览器沙盒**（绝对不要直接传宿主机路径给 browser）：
+   - 将任务所需图片复制到 `<Artifact Directory Path>/browser_sandbox/uploads/` 下（使用单段干净文件名，例如 `source.png`、`origin_model.png`、`reference.png`、`annotated.png`）。
+3. **调用或复用 Antigravity 内置 `browser` 子代理（外挂侧边浏览器全自动操作）**：
+   - 若本会话尚未打开 AI Studio 浏览器子代理，调用 `invoke_subagent`（`TypeName: "browser"`, `Model: "flash"`, `Role: "AI Studio Auto Renderer"`）；
+   - **若本会话已有一个登录好的 `AI Studio Auto Renderer` 浏览器子代理，直接用 `send_message` 复用同一个标签页，无需重复登录！**
+   - 给 `browser` 子代理的明确操作步骤：
+     1. 打开（或留在）`https://aistudio.google.com/images`；若页面要求登录 Google 账号或出现人机验证，立即暂停并回报，由用户在侧边浏览器窗口亲自完成登录（仅需一次），然后 `send_message` 恢复。
+     2. 在右侧 **Run settings** 面板中，精确设置用户在画布上选的参数：
+        - **Model**：按 `modelId` 选择对应模型（`Nano Banana 3` / `Nano Banana 2.1` / `Nano Banana 2` / `Nano Banana`）；
+        - **Resolution**：选择 `1K` / `2K` / `4K` / `8K`；
+        - **Aspect ratio**：若非 `auto`，选择对应画幅比例；
+        - **Thinking level**：按 `thinkingLevel` 选择 `Low` / `Medium` / `High`。
+     3. 点击底部输入框左侧的上传按钮（`+`），使用 `setInputFiles` / `fileChooser.setFiles` 上传暂存在 `browser_sandbox/uploads/` 中的图片（按顺序：底图、如有原模型溯源图则一并上传、如有参考图/红框图则一并上传）。
+     4. 将完整的渲染提示词（含线性溯源指令与参考图约束）填入提示词输入框，点击 **Run**，并更新阶段或等待新效果图完整渲染出来。
+     5. 点击生成结果图的**下载按钮**将高清原图下载到浏览器默认下载目录，返回下载后的本地文件路径（必须核对 `BROWSER_HOST_FACTS`）。
+   - 严禁绕过登录或验证码；遇登录/验证时通知用户在侧边窗口点一下即可继续。
+
+---
+
+### Step 3：实时推送回画布并重新挂载监听
+拿到成品图本地路径后，立刻推回画布触发**由模糊到清晰显影动画 + 计时显示**：
+```bash
+node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs complete <projectId> <taskId> <generatedImagePath> "<卡片标题>" --provider "<Antigravity 内置 · Nano Banana | AI Studio 网页端 · Nano Banana 3 (2K)>"
+```
+所有待处理任务完成后，立刻重新启动后台监听 `watch_next_task.mjs`（`WaitMsBeforeAsync: 500`），等待用户下一次点击。
+
+---
+
+## 3. 内置豆包 / 即梦 5.5 桌面分屏说明
+- 在 Electron 桌面版中，用户点右上角 **「豆包 5.5」** 即可同屏滑出内置豆包 / 即梦 5.5 面板（持久化分区 `persist:doubao`，登录一次永久生效）。
+- 画布点击豆包 5.5 生成时自动传图传词，出图后零本地落盘云端自动同步回画布并连线。

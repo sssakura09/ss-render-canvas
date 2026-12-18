@@ -589,7 +589,7 @@ function renderImageCard(card, node) {
           <div class="node-gen-hud">
             <div class="gen-hud-title">
               <span class="gen-pulse" style="${isRunning ? '' : isWaitingTurn ? 'background:#60a5fa;' : 'background:#9ca3af;animation:none;'}"></span>
-              <span>${isRunning ? '正在渲染高清效果图' : isWaitingTurn ? `自动接力排队中 · 第 ${waitPos + 1} 张` : '已在画布就绪 · 等待触发'}</span>
+              <span>${isRunning ? escapeHtml(node.stageLabel || '正在渲染高清效果图') : isWaitingTurn ? `自动接力排队中 · 第 ${waitPos + 1} 张` : '已在画布就绪 · 等待触发'}</span>
             </div>
             <div class="gen-countdown" data-countdown-for="${node.id}">
               ${
@@ -910,6 +910,11 @@ function renderPromptHubCard(card, node) {
 
       <div class="hub-assembled-preview ${refPreview ? '' : 'hidden'}" data-hub-preview>${escapeHtml(refPreview)}</div>
 
+      <div class="hub-route-hint" title="免绑卡双通道：优先使用 Antigravity 内置免费额度，耗尽时自动切换侧边 AI Studio 网页版接力出图并回传画布">
+        <span class="route-dot"></span>
+        <span>智能路由：Antigravity 内置优先 → 耗尽自动切换 AI Studio 网页接力（0 绑卡）</span>
+      </div>
+
       <div class="hub-footer">
         <button class="btn-solid" data-act="hub-run">${runLabel}</button>
         <button class="btn-outline" data-act="hub-copy-prompt" title="复制融合提示词">复制词</button>
@@ -1202,6 +1207,10 @@ async function handleNodeAction(node, action) {
         referenceControls: oldTask.referenceControls,
         engine: oldTask.engine,
         mode: oldTask.mode,
+        modelId: oldTask.modelId,
+        resolution: oldTask.resolution,
+        aspectRatio: oldTask.aspectRatio,
+        thinkingLevel: oldTask.thinkingLevel,
         prompt: oldTask.prompt,
         assembledPrompt: oldTask.assembledPrompt,
         title: oldTask.title,

@@ -1289,7 +1289,7 @@ async function handleApi(req, res, parsedUrl) {
     // POST mark a queued task as running (triggers live countdown animation on canvas!)
     if (sub === '/tasks/start' && method === 'POST') {
       const body = await readJsonBody(req);
-      const { taskId, estimatedSec } = body;
+      const { taskId, estimatedSec, stageLabel } = body;
       const state = await loadProject(projectId);
       const taskData = await loadTasks(projectId);
       const task = (taskData.tasks || []).find((t) => t.id === taskId);
@@ -1297,6 +1297,7 @@ async function handleApi(req, res, parsedUrl) {
         task.status = 'running';
         task.startedAt = new Date().toISOString();
         if (estimatedSec) task.estimatedSec = Number(estimatedSec);
+        if (stageLabel) task.stageLabel = String(stageLabel);
 
         // Find or create placeholder card so user sees live countdown immediately
         let pNode = task.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
@@ -1316,13 +1317,14 @@ async function handleApi(req, res, parsedUrl) {
             sourceImageUrl: task.sourceImageUrl || '',
             prompt: task.prompt || '',
             status: 'running',
+            stageLabel: stageLabel ? String(stageLabel) : '',
             startedAt: task.startedAt,
             estimatedSec: task.estimatedSec || 16,
             parentId: anchorNode ? anchorNode.id : null,
             taskId: task.id,
             x: pos.x,
             y: pos.y,
-            width: 310,
+            width: 520,
             createdAt: new Date().toISOString(),
           };
           state.nodes.push(pNode);
@@ -1340,12 +1342,35 @@ async function handleApi(req, res, parsedUrl) {
           pNode.status = 'running';
           pNode.startedAt = task.startedAt;
           pNode.estimatedSec = task.estimatedSec || pNode.estimatedSec || 16;
+          if (stageLabel !== undefined) pNode.stageLabel = String(stageLabel);
         }
 
         await saveProject(projectId, state);
         await saveTasks(projectId, taskData);
         broadcast('canvas_updated', { projectId, reason: 'task_started', nodeId: pNode.id });
         broadcast('tasks_updated', { projectId, tasks: taskData.tasks });
+      }
+      return sendJson(res, 200, { ok: true, task });
+    }
+
+    // POST live stage label update for a running task (e.g. automatic failover to AI Studio Web side-browser)
+    if (sub === '/tasks/stage' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const { taskId, stageLabel, estimatedSec } = body;
+      const state = await loadProject(projectId);
+      const taskData = await loadTasks(projectId);
+      const task = (taskData.tasks || []).find((t) => t.id === taskId);
+      if (task) {
+        if (stageLabel !== undefined) task.stageLabel = String(stageLabel);
+        if (estimatedSec) task.estimatedSec = Number(estimatedSec);
+        const pNode = task.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
+        if (pNode) {
+          if (stageLabel !== undefined) pNode.stageLabel = String(stageLabel);
+          if (estimatedSec) pNode.estimatedSec = Number(estimatedSec);
+        }
+        await saveProject(projectId, state);
+        await saveTasks(projectId, taskData);
+        broadcast('canvas_updated', { projectId, reason: 'task_stage', nodeId: pNode?.id || null });
       }
       return sendJson(res, 200, { ok: true, task });
     }

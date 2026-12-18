@@ -949,6 +949,25 @@ select option { background: var(--surface-solid); color: var(--text); }
   flex-direction: column;
   gap: 3px;
 }
+.hub-route-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+.hub-route-hint .route-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
 .hub-param-label {
   font-size: 9.5px;
   color: var(--text-muted);
