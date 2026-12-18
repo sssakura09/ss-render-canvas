@@ -89,16 +89,16 @@ node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs list-pending [
 3. **调用或复用 Antigravity 内置 `browser` 子代理（外挂侧边浏览器全自动操作）**：
    - 若本会话尚未打开 AI Studio 浏览器子代理，调用 `invoke_subagent`（`TypeName: "browser"`, `Model: "flash"`, `Role: "AI Studio Auto Renderer"`）；
    - **若本会话已有一个登录好的 `AI Studio Auto Renderer` 浏览器子代理，直接用 `send_message` 复用同一个标签页，无需重复登录！**
-   - 给 `browser` 子代理的明确操作步骤：
-     1. 打开（或留在）`https://aistudio.google.com/images`；若页面要求登录 Google 账号或出现人机验证，立即暂停并回报，由用户在侧边浏览器窗口亲自完成登录（仅需一次），然后 `send_message` 恢复。
+   - 给 `browser` 子代理的明确操作步骤（**极速零弹窗实战配方**）：
+     1. **直达模型页（不绕 `/images` 404）**：直接打开 `https://aistudio.google.com/prompts/new_chat?model=<modelId>`（默认 `https://aistudio.google.com/prompts/new_chat?model=gemini-nano-banana-3`）；若页面跳到 Google 登录页或人机验证，立即暂停并回报，由用户在侧边浏览器窗口亲自完成登录（仅需一次），然后 `send_message` 恢复。
      2. 在右侧 **Run settings** 面板中，精确设置用户在画布上选的参数：
-        - **Model**：按 `modelId` 选择对应模型（`Nano Banana 3` / `Nano Banana 2.1` / `Nano Banana 2` / `Nano Banana`）；
+        - **Model**：已在 URL 中指定（或确认右侧为对应模型 `Nano Banana 3` / `2.1` / `2` / `Nano Banana`）；
         - **Resolution**：选择 `1K` / `2K` / `4K` / `8K`；
         - **Aspect ratio**：若非 `auto`，选择对应画幅比例；
         - **Thinking level**：按 `thinkingLevel` 选择 `Low` / `Medium` / `High`。
      3. 点击底部输入框左侧的上传按钮（`+`），使用 `setInputFiles` / `fileChooser.setFiles` 上传暂存在 `browser_sandbox/uploads/` 中的图片（按顺序：底图、如有原模型溯源图则一并上传、如有参考图/红框图则一并上传）。
-     4. 将完整的渲染提示词（含线性溯源指令与参考图约束）填入提示词输入框，点击 **Run**，并更新阶段或等待新效果图完整渲染出来。
-     5. 点击生成结果图的**下载按钮**将高清原图下载到浏览器默认下载目录，返回下载后的本地文件路径（必须核对 `BROWSER_HOST_FACTS`）。
+     4. 将完整的渲染提示词（含线性溯源指令与参考图约束）填入提示词输入框，点击 **Run**，等待新效果图渲染完成（通常 2~15 秒）。
+     5. **严禁点网页 Download 按钮（会卡下载权限弹窗）！** 改为：设视口为 `1920x1200`，点击生成图打开全屏 Lightbox，对 Lightbox 内的生成 `<img>` 元素直接执行 **`locator.screenshot()` 高清无边框元素直采**，返回该截图绝对路径（核对 `BROWSER_HOST_FACTS`），全程零弹窗、0.2 秒取图！
    - 严禁绕过登录或验证码；遇登录/验证时通知用户在侧边窗口点一下即可继续。
 
 ---
