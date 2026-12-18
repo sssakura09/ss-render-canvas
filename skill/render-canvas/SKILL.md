@@ -13,7 +13,7 @@ description: >-
 
 # SS Render Canvas 桌面版效果图画板 Skill（免绑卡双通道自动接力）
 
-项目位于 `/Users/aidiaidi/.gemini/antigravity/scratch/render-canvas`（本地数据服务端口 `http://127.0.0.1:43288`）。
+项目目录由 `~/.render-canvas-dir` 自动记录（默认 `~/.gemini/antigravity/scratch/render-canvas`，本地数据服务端口 `http://127.0.0.1:43288`）。
 
 核心节点连线流：
 `[模型截图] + [氛围参考图（光影/氛围/材质/软装勾选 + 强度%）] ──▶ [提示词 & 模型选择节点] ──▶ [效果图 v1/v2] ──▶ [红框局改 / 4K放大]`
@@ -25,11 +25,11 @@ description: >-
 当用户说“打开效果图画板”时，同时做两件事：
 1. 启动桌面版 App（设置 `IsDaemon: true`）：
 ```bash
-cd /Users/aidiaidi/.gemini/antigravity/scratch/render-canvas && npm run desktop
+cd "$(cat ~/.render-canvas-dir 2>/dev/null || echo ~/.gemini/antigravity/scratch/render-canvas)" && npm run desktop
 ```
 2. 挂载事件驱动监听脚本（设置 `IsDaemon: false`、`WaitMsBeforeAsync: 500`）：
 ```bash
-node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/watch_next_task.mjs
+node ~/.gemini/config/skills/render-canvas/scripts/watch_next_task.mjs
 ```
 该脚本通过本地 SSE（`?role=agent`）静默等待（零轮询、零 CPU 占用），用户在画布上改完提示词或画完红框点击「生成效果图」时，脚本立即退出并唤醒 Antigravity 自动出图回传，**用户全程只需在画布页面等待出图**；每次出图完成后请重新挂载一次 `watch_next_task.mjs` 保持无缝连贯。
 
@@ -41,7 +41,7 @@ node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/watch_next_task
 
 ### Step 1：读取待处理任务 & 检查内置额度冷却状态
 ```bash
-node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs list-pending [projectId]
+node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs list-pending [projectId]
 ```
 
 检查返回结果中的：
@@ -61,7 +61,7 @@ node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs 
 若 `quota.builtinAvailable === true`：
 1. 先标记任务开始：
    ```bash
-   node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs start <projectId> <taskId> 22 "Antigravity 内置额度优先渲染中"
+   node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs start <projectId> <taskId> 22 "Antigravity 内置额度优先渲染中"
    ```
 2. 调用 `invoke_subagent`（`TypeName: "image-generator"`），严格遵守以下生图铁律：
    - **线性溯源防幻觉铁律**：若 `originModelImagePath` 非空且不等于 `sourceImagePath`，**必须同时传入 `sourceImagePath`（上一版效果图）与 `originModelImagePath`（最原始模型截图）**，明确后者为结构与构件的唯一 Ground Truth，严禁保留或凭空添加与原模型矛盾的元素。
@@ -71,7 +71,7 @@ node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs 
 4. **若返回 `429 RESOURCE_EXHAUSTED`（额度用完）**：
    - 立刻记录冷却时间（按报错中的重置分钟数，默认 180 分钟）：
      ```bash
-     node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs set-cooldown <minutes> "429 RESOURCE_EXHAUSTED"
+     node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs set-cooldown <minutes> "429 RESOURCE_EXHAUSTED"
      ```
    - **不要把卡片标为失败！** 直接无缝转入 **Step 2B（Priority 2）** 自动接力出图！
 
@@ -82,7 +82,7 @@ node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs 
 
 1. 先更新画布卡片实时阶段状态（让用户看到无缝自动接力，而不是报错）：
    ```bash
-   node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs stage <projectId> <taskId> "内置额度冷却中 · 已自动切换 AI Studio 网页端 (${resolution})" 38
+   node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs stage <projectId> <taskId> "内置额度冷却中 · 已自动切换 AI Studio 网页端 (${resolution})" 38
    ```
 2. **准备待上传图片到浏览器沙盒**（绝对不要直接传宿主机路径给 browser）：
    - 将任务所需图片复制到 `<Artifact Directory Path>/browser_sandbox/uploads/` 下（使用单段干净文件名，例如 `source.png`、`origin_model.png`、`reference.png`、`annotated.png`）。
@@ -106,7 +106,7 @@ node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs 
 ### Step 3：实时推送回画布并重新挂载监听
 拿到成品图本地路径后，立刻推回画布触发**由模糊到清晰显影动画 + 计时显示**：
 ```bash
-node /Users/aidiaidi/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs complete <projectId> <taskId> <generatedImagePath> "<卡片标题>" --provider "<Antigravity 内置 · Nano Banana | AI Studio 网页端 · Nano Banana 3 (2K)>"
+node ~/.gemini/config/skills/render-canvas/scripts/canvas_cli.mjs complete <projectId> <taskId> <generatedImagePath> "<卡片标题>" --provider "<Antigravity 内置 · Nano Banana | AI Studio 网页端 · Nano Banana 3 (2K)>"
 ```
 所有待处理任务完成后，立刻重新启动后台监听 `watch_next_task.mjs`（`WaitMsBeforeAsync: 500`），等待用户下一次点击。
 

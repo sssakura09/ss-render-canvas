@@ -11,10 +11,21 @@
  *   node canvas_cli.mjs set-cooldown <minutes> [reason]
  *   node canvas_cli.mjs clear-cooldown
  */
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
-const APP_DIR = '/Users/aidiaidi/.gemini/antigravity/scratch/render-canvas';
+function resolveAppDir() {
+  if (process.env.RENDER_CANVAS_DIR) return process.env.RENDER_CANVAS_DIR;
+  try {
+    const saved = fs.readFileSync(path.join(os.homedir(), '.render-canvas-dir'), 'utf-8').trim();
+    if (saved && fs.existsSync(saved)) return saved;
+  } catch {}
+  return path.join(os.homedir(), '.gemini', 'antigravity', 'scratch', 'render-canvas');
+}
+
+const APP_DIR = resolveAppDir();
 const DATA_DIR = path.join(APP_DIR, 'data');
 const QUOTA_PATH = path.join(DATA_DIR, 'quota_state.json');
 const SERVER_URL = process.env.RENDER_CANVAS_URL || 'http://127.0.0.1:43288';
