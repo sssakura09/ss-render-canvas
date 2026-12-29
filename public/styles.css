@@ -1602,3 +1602,85 @@ body.doubao-floating-open .minimap-box {
 .deliver-custom-row input:focus { border-color: rgba(234, 213, 166, 0.55); }
 .deliver-custom-row { display: flex; gap: 8px; }
 .deliver-custom-row.hidden { display: none; }
+.deliver-replace-picker { display: flex; flex-direction: column; gap: 6px; }
+.deliver-replace-picker.hidden { display: none; }
+.deliver-replace-picker > label { font-size: 11px; color: #ead5a6; }
+.deliver-existing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+.deliver-existing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s;
+}
+.deliver-existing-card:hover {
+  border-color: rgba(234, 213, 166, 0.5);
+  background: rgba(255, 255, 255, 0.07);
+}
+.deliver-existing-card.active {
+  border-color: #ead5a6;
+  background: rgba(234, 213, 166, 0.14);
+}
+.deliver-existing-thumb-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #090a0d;
+}
+.deliver-existing-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.deliver-existing-idx {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+.deliver-existing-cam {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(16, 120, 82, 0.9);
+  color: #ecfdf5;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.deliver-existing-label {
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deliver-empty-hint {
+  grid-column: 1 / -1;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: center;
+}

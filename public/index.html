@@ -482,9 +482,13 @@
         <div class="deliver-field">
           <label for="deliverModeSelect">同步方式</label>
           <select id="deliverModeSelect">
-            <option value="append">追加到该空间（保留已有效果图）</option>
-            <option value="replace">替换该空间主图（自动重新校准视角与配色）</option>
+            <option value="append">➕ 新增一张效果图（自动匹配 3D 视角，微偏可手动校准）</option>
+            <option value="replace">🔄 更新原有效果图（原样保留已调好的精准机位）</option>
           </select>
+        </div>
+        <div id="deliverReplacePicker" class="deliver-replace-picker hidden">
+          <label>选择要更新的原图（保留该图原有 3D 机位，不覆盖其他角度）</label>
+          <div id="deliverExistingGrid" class="deliver-existing-grid"></div>
         </div>
       </div>
       <div class="modal-footer">

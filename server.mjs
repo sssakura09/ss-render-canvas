@@ -1325,6 +1325,7 @@ async function handleApi(req, res, parsedUrl) {
           canvasProjectId: projectId,
           nodeId: body.nodeId,
           mode: body.mode || 'append',
+          replaceIndex: body.replaceIndex,
         }),
         signal: AbortSignal.timeout(8000),
       });

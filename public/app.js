@@ -3409,11 +3409,14 @@ const deliverCustomFloor = document.getElementById('deliverCustomFloor');
 const deliverCustomRoom = document.getElementById('deliverCustomRoom');
 const deliverLabelInput = document.getElementById('deliverLabelInput');
 const deliverModeSelect = document.getElementById('deliverModeSelect');
+const deliverReplacePicker = document.getElementById('deliverReplacePicker');
+const deliverExistingGrid = document.getElementById('deliverExistingGrid');
 const btnConfirmDeliverModal = document.getElementById('btnConfirmDeliverModal');
 
 let ctxTargetNode = null;
 let deliverTargetNode = null;
 let cachedArchProjects = [];
+let selectedReplaceIndex = 0;
 
 function openNodeContextMenu(node, x, y) {
   if (!nodeContextMenu) return;
@@ -3464,6 +3467,46 @@ function populateDeliverRooms(archProjId, preselectRoomKey = '') {
   deliverRoomSelect.appendChild(customOpt);
   if (totalRooms === 0) customOpt.selected = true;
   deliverCustomRoomRow?.classList.toggle('hidden', deliverRoomSelect.value !== '__custom__');
+  renderDeliverReplacePicker();
+}
+
+function getSelectedDeliverRoomObj() {
+  const proj = cachedArchProjects.find((p) => p.id === deliverProjectSelect.value);
+  if (!proj || !Array.isArray(proj.floors)) return null;
+  for (const fl of proj.floors) {
+    const found = (fl.rooms || []).find((r) => r.key === deliverRoomSelect.value);
+    if (found) return found;
+  }
+  return null;
+}
+
+function renderDeliverReplacePicker() {
+  if (!deliverReplacePicker || !deliverExistingGrid) return;
+  const shouldShow = deliverModeSelect.value === 'replace' && deliverRoomSelect.value !== '__custom__';
+  deliverReplacePicker.classList.toggle('hidden', !shouldShow);
+  if (!shouldShow) return;
+
+  const room = getSelectedDeliverRoomObj();
+  const images = Array.isArray(room?.images) ? room.images : [];
+  if (images.length === 0) {
+    selectedReplaceIndex = 0;
+    deliverExistingGrid.innerHTML = `<div class="deliver-empty-hint">该空间暂无原有效果图，确认后将作为首张新增</div>`;
+    return;
+  }
+  if (selectedReplaceIndex < 0 || selectedReplaceIndex >= images.length) selectedReplaceIndex = 0;
+  deliverExistingGrid.innerHTML = images
+    .map(
+      (im, idx) => `
+      <button type="button" class="deliver-existing-card ${idx === selectedReplaceIndex ? 'active' : ''}" data-replace-idx="${idx}">
+        <div class="deliver-existing-thumb-wrap">
+          <img src="${escapeHtml(im.thumbUrl || '')}" alt="" />
+          <span class="deliver-existing-idx">#${idx + 1}</span>
+          ${im.hasCam ? '<span class="deliver-existing-cam">✓ 保留精准机位</span>' : ''}
+        </div>
+        <div class="deliver-existing-label">${escapeHtml(im.label || `视角 ${idx + 1}`)}</div>
+      </button>`
+    )
+    .join('');
 }
 
 async function openDeliverArchModal(node) {
@@ -3480,6 +3523,7 @@ async function openDeliverArchModal(node) {
   deliverPreviewTitle.textContent = node.title || '定稿效果图';
   deliverLabelInput.value = node.deliveredTo?.label || '';
   deliverModeSelect.value = 'append';
+  selectedReplaceIndex = 0;
 
   const res = await api('/api/studio/arch-projects').catch(() => ({ ok: false, projects: [] }));
   cachedArchProjects = Array.isArray(res.projects) ? res.projects : [];
@@ -3527,6 +3571,17 @@ deliverProjectSelect?.addEventListener('change', () => {
 });
 deliverRoomSelect?.addEventListener('change', () => {
   deliverCustomRoomRow?.classList.toggle('hidden', deliverRoomSelect.value !== '__custom__');
+  selectedReplaceIndex = 0;
+  renderDeliverReplacePicker();
+});
+deliverModeSelect?.addEventListener('change', () => {
+  renderDeliverReplacePicker();
+});
+deliverExistingGrid?.addEventListener('click', (e) => {
+  const card = e.target.closest('[data-replace-idx]');
+  if (!card) return;
+  selectedReplaceIndex = Number(card.dataset.replaceIdx) || 0;
+  renderDeliverReplacePicker();
 });
 document.getElementById('btnCloseDeliverModal')?.addEventListener('click', closeDeliverArchModal);
 document.getElementById('btnCancelDeliverModal')?.addEventListener('click', closeDeliverArchModal);
@@ -3562,6 +3617,7 @@ btnConfirmDeliverModal?.addEventListener('click', async () => {
       roomName,
       label: deliverLabelInput.value.trim(),
       mode: deliverModeSelect.value,
+      replaceIndex: selectedReplaceIndex,
     };
     const res = await api('/api/studio/deliver-render', { method: 'POST', body: JSON.stringify(payload) });
     deliverTargetNode.deliveredTo = {
@@ -3575,7 +3631,12 @@ btnConfirmDeliverModal?.addEventListener('click', async () => {
     };
     renderNodes();
     scheduleSave();
-    toast(`✅ 已添加到《${res.displayName}》${res.floor} · ${res.roomName}（打开交互方案将自动更新白模配色与校准视角）`, 'success');
+    toast(
+      res.preservedCam
+        ? `✅ 已更新《${res.displayName}》${res.floor} · ${res.roomName} 第 ${(res.replacedIndex ?? 0) + 1} 张效果图（已原样保留精准机位，白模配色将自动同步）`
+        : `✅ 已添加到《${res.displayName}》${res.floor} · ${res.roomName}（打开交互方案将自动更新白模配色与校准视角）`,
+      'success'
+    );
     try {
       window.parent?.postMessage({ type: 'ss-pipeline-delivered', ...res }, '*');
     } catch {}
