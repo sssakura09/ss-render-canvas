@@ -179,7 +179,7 @@ function projectTasksFile(projectId) {
   return path.join(projectDir(projectId), 'tasks.json');
 }
 
-async function ensureProject(projectId, name = '默认效果图方案') {
+async function ensureProject(projectId, name = '默认效果图方案', extra = {}) {
   const safe = sanitizeId(projectId);
   const dir = projectDir(safe);
   await fsp.mkdir(path.join(dir, 'images'), { recursive: true });
@@ -190,6 +190,7 @@ async function ensureProject(projectId, name = '默认效果图方案') {
     const initial = {
       id: safe,
       name,
+      linkedArchProjectId: extra.linkedArchProjectId || '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       viewport: { x: 80, y: 80, scale: 1 },
@@ -384,6 +385,7 @@ async function listProjects() {
       projects.push({
         id: data.id || ent.name,
         name: data.name || ent.name,
+        linkedArchProjectId: data.linkedArchProjectId || '',
         nodeCount: Array.isArray(data.nodes) ? data.nodes.length : 0,
         updatedAt: data.updatedAt || data.createdAt || '',
       });
@@ -1209,6 +1211,54 @@ async function handleApi(req, res, parsedUrl) {
     return sendJson(res, 200, { ok: true, node: newNode });
   }
 
+  // Studio Bridge: list 3D arch schemes & rooms from SS STUDIO (43388)
+  if (pathname === '/api/studio/arch-projects' && method === 'GET') {
+    try {
+      const r = await fetch('http://127.0.0.1:43388/api/pipeline/arch-projects', { signal: AbortSignal.timeout(2500) });
+      if (!r.ok) return sendJson(res, 200, { ok: false, projects: [] });
+      return sendJson(res, 200, await r.json());
+    } catch {
+      return sendJson(res, 200, { ok: false, projects: [], error: 'SS STUDIO 工作台未连接' });
+    }
+  }
+
+  // Studio Bridge: deliver a finalized render directly into a 3D arch project room
+  if (pathname === '/api/studio/deliver-render' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const projectId = sanitizeId(body.projectId || '');
+    let sourcePath = '';
+    if (body.imageUrl && String(body.imageUrl).includes('/images/')) {
+      const fname = path.basename(decodeURIComponent(String(body.imageUrl).split('?')[0]));
+      const candidate = path.join(projectImagesDir(projectId), fname);
+      if (fs.existsSync(candidate)) sourcePath = candidate;
+    }
+    if (!sourcePath && body.imagePath && fs.existsSync(body.imagePath)) {
+      sourcePath = body.imagePath;
+    }
+    if (!sourcePath) return sendJson(res, 400, { ok: false, error: '未在本地画布目录找到该效果图文件' });
+    try {
+      const r = await fetch('http://127.0.0.1:43388/api/pipeline/deliver-render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourcePath,
+          targetProjectId: body.targetProjectId,
+          floor: body.floor,
+          roomName: body.roomName,
+          label: body.label,
+          canvasProjectId: projectId,
+          nodeId: body.nodeId,
+          mode: body.mode || 'append',
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await r.json().catch(() => ({ ok: false, error: '同步响应异常' }));
+      return sendJson(res, r.status, data);
+    } catch (err) {
+      return sendJson(res, 502, { ok: false, error: `连接 SS STUDIO 失败：${err.message}` });
+    }
+  }
+
   // Projects list
   if (pathname === '/api/projects' && method === 'GET') {
     const projects = await listProjects();
@@ -1220,14 +1270,20 @@ async function handleApi(req, res, parsedUrl) {
   if (pathname === '/api/projects' && method === 'POST') {
     const body = await readJsonBody(req);
     const name = String(body.name || '未命名方案').trim() || '未命名方案';
-    const id = `proj_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
-    await ensureProject(id, name);
-    const cfg = await loadConfig();
-    cfg.activeProjectId = id;
-    await saveConfig(cfg);
-    watchTargetContext.projectId = id;
+    const requestedId = sanitizeId(body.id || '');
+    const id = requestedId && !fs.existsSync(path.join(PROJECTS_DIR, requestedId))
+      ? requestedId
+      : `proj_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+    const shouldActivate = body.activate !== false;
+    await ensureProject(id, name, { linkedArchProjectId: String(body.linkedArchProjectId || '') });
+    if (shouldActivate) {
+      const cfg = await loadConfig();
+      cfg.activeProjectId = id;
+      await saveConfig(cfg);
+      watchTargetContext.projectId = id;
+    }
     const state = await loadProject(id);
-    broadcast('projects_updated', { activeProjectId: id });
+    broadcast('projects_updated', { activeProjectId: shouldActivate ? id : (await loadConfig()).activeProjectId });
     return sendJson(res, 201, { ok: true, project: state });
   }
 
@@ -1257,6 +1313,7 @@ async function handleApi(req, res, parsedUrl) {
       const next = {
         ...existing,
         name: body.name ?? existing.name,
+        linkedArchProjectId: body.linkedArchProjectId ?? existing.linkedArchProjectId ?? '',
         viewport: body.viewport ?? existing.viewport,
         nodes: Array.isArray(body.nodes) ? body.nodes : existing.nodes,
         edges: Array.isArray(body.edges) ? body.edges : existing.edges,

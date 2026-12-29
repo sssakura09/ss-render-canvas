@@ -60,6 +60,7 @@ const state = {
   projects: [],
   projectId: null,
   projectName: '',
+  linkedArchProjectId: '',
   viewport: { x: 80, y: 60, scale: 0.9 },
   nodes: [],
   edges: [],
@@ -758,6 +759,9 @@ function renderImageCard(card, node) {
     Array.isArray(node.annotations) && node.annotations.length > 0
       ? `<span class="node-ann-badge">批注 ${node.annotations.length}</span>`
       : '';
+  const deliveredBadge = node.deliveredTo?.roomName
+    ? `<span class="node-delivered-badge">✓ 已同步 · ${escapeHtml(node.deliveredTo.floor || '')} ${escapeHtml(node.deliveredTo.roomName)}</span>`
+    : '';
 
   let hoverBtns = '';
   if (node.kind === 'source') {
@@ -766,11 +770,13 @@ function renderImageCard(card, node) {
       <button class="hover-btn" data-act="upload-slot">换图</button>
       <button class="hover-btn" data-act="annotate">红框</button>
       <button class="hover-btn hover-btn-primary" data-act="spawn-hub">连提示词</button>
+      ${node.imageUrl ? '<button class="hover-btn" data-act="deliver-arch" title="发送给 3D 交互师并同步到指定房间">发给交互师</button>' : ''}
       ${IS_DESKTOP && node.imagePath ? '<button class="hover-btn" data-act="copy-img">复制</button>' : ''}
     `;
   } else if (node.kind === 'doubao' || node.kind === 'banana_render') {
     hoverBtns = `
-      <button class="hover-btn hover-btn-primary" data-act="banana-4k">放大 4K</button>
+      <button class="hover-btn hover-btn-primary" data-act="deliver-arch" title="确认定稿并直接同步给 3D 交互师对应空间">发给交互师</button>
+      <button class="hover-btn" data-act="banana-4k">放大 4K</button>
       <button class="hover-btn" data-act="annotate">红框局改</button>
       <button class="hover-btn" data-act="spawn-hub">改词迭代</button>
       <button class="hover-btn" data-act="toggle-reference">作参考图</button>
@@ -779,7 +785,8 @@ function renderImageCard(card, node) {
     `;
   } else {
     hoverBtns = `
-      <button class="hover-btn hover-btn-primary" data-act="compare">4K 对比</button>
+      <button class="hover-btn hover-btn-primary" data-act="deliver-arch" title="确认定稿并直接同步给 3D 交互师对应空间">发给交互师</button>
+      <button class="hover-btn" data-act="compare">4K 对比</button>
       <button class="hover-btn" data-act="annotate">红框再改</button>
       <button class="hover-btn" data-act="spawn-hub">迭代</button>
       <button class="hover-btn" data-act="toggle-reference">作参考图</button>
@@ -852,6 +859,7 @@ function renderImageCard(card, node) {
          <div class="node-media ${node.mediaHeight ? 'custom-sized' : ''}" ${customH} title="双击细节对比">
            <img class="${shouldReveal ? 'reveal-sharp' : ''}" src="${node.annotatedImageUrl || node.imageUrl}" alt="" />
            ${annBadge}
+           ${deliveredBadge}
            <div class="media-hover-bar">${hoverBtns}</div>
          </div>
        </div>`;
@@ -1396,6 +1404,10 @@ function completeWire(fromId, toHubId, edgeType) {
 }
 
 async function handleNodeAction(node, action) {
+  if (action === 'deliver-arch') {
+    await openDeliverArchModal(node);
+    return;
+  }
   if (action === 'upload-slot') {
     replaceTargetNodeId = node.id;
     fileInputReplace.click();
@@ -2699,6 +2711,16 @@ function bindEvents() {
       setUnifiedPanVisual(false);
       if (dragState.moved) {
         scheduleSave();
+      } else if (e.button === 2) {
+        const cardEl = e.target.closest('.node-card');
+        if (cardEl) {
+          const hitNode = state.nodes.find((n) => n.id === cardEl.dataset.nodeId);
+          if (hitNode && (hitNode.imageUrl || hitNode.annotatedImageUrl)) {
+            openNodeContextMenu(hitNode, e.clientX, e.clientY);
+          }
+        } else {
+          closeNodeContextMenu();
+        }
       }
     } else if (dragState.type === 'nodes') {
       scheduleSave();
@@ -2985,7 +3007,7 @@ function bindEvents() {
   document.getElementById('btnConfirmProjectModal').addEventListener('click', submitProjectModal);
   projNameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') submitProjectModal();
-    else if (e.key === 'Escape') closeProjectModal();
+    else if (e.key === 'Escape') { closeNodeContextMenu(); closeDeliverArchModal(); closeProjectModal(); }
   });
   btnDelProjModal.addEventListener('click', async () => {
     try {
@@ -3235,6 +3257,7 @@ async function loadProject(projectId) {
   const data = await api(`/api/projects/${projectId}`);
   state.projectId = data.project.id;
   state.projectName = data.project.name;
+  state.linkedArchProjectId = data.project.linkedArchProjectId || '';
   state.viewport = data.project.viewport || { x: 80, y: 60, scale: 0.9 };
   state.nodes = data.project.nodes || [];
   state.edges = data.project.edges || [];
@@ -3357,5 +3380,195 @@ async function boot() {
   connectSSE();
   autoResumePendingDoubaoTasks().catch(() => {});
 }
+
+// =========================================================================
+// Studio Pipeline: Right-Click Context Menu & Direct Delivery to 3D Rooms
+// =========================================================================
+const nodeContextMenu = document.getElementById('nodeContextMenu');
+const ctxDeliverToArchBtn = document.getElementById('ctxDeliverToArch');
+const ctxDownloadNodeBtn = document.getElementById('ctxDownloadNode');
+const deliverArchModal = document.getElementById('deliverArchModal');
+const deliverPreviewImg = document.getElementById('deliverPreviewImg');
+const deliverPreviewTitle = document.getElementById('deliverPreviewTitle');
+const deliverProjectSelect = document.getElementById('deliverProjectSelect');
+const deliverRoomSelect = document.getElementById('deliverRoomSelect');
+const deliverCustomRoomRow = document.getElementById('deliverCustomRoomRow');
+const deliverCustomFloor = document.getElementById('deliverCustomFloor');
+const deliverCustomRoom = document.getElementById('deliverCustomRoom');
+const deliverLabelInput = document.getElementById('deliverLabelInput');
+const deliverModeSelect = document.getElementById('deliverModeSelect');
+const btnConfirmDeliverModal = document.getElementById('btnConfirmDeliverModal');
+
+let ctxTargetNode = null;
+let deliverTargetNode = null;
+let cachedArchProjects = [];
+
+function openNodeContextMenu(node, x, y) {
+  if (!nodeContextMenu) return;
+  ctxTargetNode = node;
+  nodeContextMenu.classList.remove('hidden');
+  const maxX = window.innerWidth - 250;
+  const maxY = window.innerHeight - 105;
+  nodeContextMenu.style.left = `${Math.max(8, Math.min(maxX, x))}px`;
+  nodeContextMenu.style.top = `${Math.max(8, Math.min(maxY, y))}px`;
+}
+
+function closeNodeContextMenu() {
+  nodeContextMenu?.classList.add('hidden');
+  ctxTargetNode = null;
+}
+
+function closeDeliverArchModal() {
+  deliverArchModal?.classList.add('hidden');
+  deliverTargetNode = null;
+}
+
+function populateDeliverRooms(archProjId, preselectRoomKey = '') {
+  if (!deliverRoomSelect) return;
+  const proj = cachedArchProjects.find((p) => p.id === archProjId);
+  deliverRoomSelect.innerHTML = '';
+  let totalRooms = 0;
+  if (proj && Array.isArray(proj.floors)) {
+    for (const fl of proj.floors) {
+      if (!fl.rooms?.length) continue;
+      const og = document.createElement('optgroup');
+      og.label = fl.floor;
+      for (const r of fl.rooms) {
+        const opt = document.createElement('option');
+        opt.value = r.key;
+        opt.dataset.floor = r.floor;
+        opt.dataset.roomName = r.name;
+        opt.textContent = `${r.floor} · ${r.name}${r.renderCount ? ` (已有 ${r.renderCount} 张)` : ' (待传图)'}`;
+        if (preselectRoomKey && r.key === preselectRoomKey) opt.selected = true;
+        og.appendChild(opt);
+        totalRooms++;
+      }
+      deliverRoomSelect.appendChild(og);
+    }
+  }
+  const customOpt = document.createElement('option');
+  customOpt.value = '__custom__';
+  customOpt.textContent = '＋ 自定义楼层 / 空间名称...';
+  deliverRoomSelect.appendChild(customOpt);
+  if (totalRooms === 0) customOpt.selected = true;
+  deliverCustomRoomRow?.classList.toggle('hidden', deliverRoomSelect.value !== '__custom__');
+}
+
+async function openDeliverArchModal(node) {
+  closeNodeContextMenu();
+  if (!deliverArchModal || !(node?.imageUrl || node?.annotatedImageUrl)) {
+    toast('当前节点暂无可发送的效果图', 'warn');
+    return;
+  }
+  deliverTargetNode = node;
+  deliverPreviewImg.src = node.imageUrl || node.annotatedImageUrl;
+  deliverPreviewTitle.textContent = node.title || '定稿效果图';
+  deliverLabelInput.value = node.deliveredTo?.label || '';
+  deliverModeSelect.value = 'append';
+
+  const res = await api('/api/studio/arch-projects').catch(() => ({ ok: false, projects: [] }));
+  cachedArchProjects = Array.isArray(res.projects) ? res.projects : [];
+  if (!cachedArchProjects.length) {
+    toast('未检测到可用的 3D 交互方案，请确认 SS AI 办公室正在运行', 'warn');
+    return;
+  }
+
+  deliverProjectSelect.innerHTML = '';
+  const preferredId =
+    node.deliveredTo?.projectId ||
+    state.linkedArchProjectId ||
+    (state.projectId === 'default-studio' || /luca/i.test(state.projectName || '') ? 'lucaa-3d' : '') ||
+    cachedArchProjects.find((p) => (state.projectName || '').toLowerCase().includes(p.id.toLowerCase()))?.id ||
+    cachedArchProjects[0].id;
+
+  for (const p of cachedArchProjects) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = `${p.displayName} (${p.renderCount} 张效果图)`;
+    if (p.id === preferredId) opt.selected = true;
+    deliverProjectSelect.appendChild(opt);
+  }
+  populateDeliverRooms(deliverProjectSelect.value, node.deliveredTo?.roomKey || '');
+  deliverArchModal.classList.remove('hidden');
+}
+
+window.addEventListener('pointerdown', (e) => {
+  if (nodeContextMenu && !nodeContextMenu.classList.contains('hidden') && !e.target.closest('#nodeContextMenu')) {
+    closeNodeContextMenu();
+  }
+});
+ctxDeliverToArchBtn?.addEventListener('click', () => {
+  const n = ctxTargetNode;
+  closeNodeContextMenu();
+  if (n) openDeliverArchModal(n);
+});
+ctxDownloadNodeBtn?.addEventListener('click', () => {
+  const n = ctxTargetNode;
+  closeNodeContextMenu();
+  if (n) handleNodeAction(n, 'download');
+});
+deliverProjectSelect?.addEventListener('change', () => {
+  populateDeliverRooms(deliverProjectSelect.value, '');
+});
+deliverRoomSelect?.addEventListener('change', () => {
+  deliverCustomRoomRow?.classList.toggle('hidden', deliverRoomSelect.value !== '__custom__');
+});
+document.getElementById('btnCloseDeliverModal')?.addEventListener('click', closeDeliverArchModal);
+document.getElementById('btnCancelDeliverModal')?.addEventListener('click', closeDeliverArchModal);
+deliverArchModal?.querySelector('.modal-backdrop')?.addEventListener('click', closeDeliverArchModal);
+btnConfirmDeliverModal?.addEventListener('click', async () => {
+  if (!deliverTargetNode) return;
+  const targetProjectId = deliverProjectSelect.value;
+  let floor = '1F';
+  let roomName = '';
+  if (deliverRoomSelect.value === '__custom__') {
+    floor = deliverCustomFloor.value.trim() || '1F';
+    roomName = deliverCustomRoom.value.trim();
+  } else {
+    const selOpt = deliverRoomSelect.selectedOptions[0];
+    floor = selOpt?.dataset?.floor || '1F';
+    roomName = selOpt?.dataset?.roomName || '';
+  }
+  if (!targetProjectId || !roomName) {
+    toast('请填写或选择目标空间名称', 'warn');
+    return;
+  }
+
+  btnConfirmDeliverModal.disabled = true;
+  try {
+    const payload = {
+      projectId: state.projectId,
+      nodeId: deliverTargetNode.id,
+      imageUrl: deliverTargetNode.imageUrl || deliverTargetNode.annotatedImageUrl,
+      imagePath: deliverTargetNode.imagePath || '',
+      targetProjectId,
+      floor,
+      roomName,
+      label: deliverLabelInput.value.trim(),
+      mode: deliverModeSelect.value,
+    };
+    const res = await api('/api/studio/deliver-render', { method: 'POST', body: JSON.stringify(payload) });
+    deliverTargetNode.deliveredTo = {
+      projectId: res.targetProjectId,
+      projectName: res.displayName,
+      floor: res.floor,
+      roomName: res.roomName,
+      roomKey: res.roomKey,
+      label: payload.label,
+      deliveredAt: new Date().toISOString(),
+    };
+    renderNodes();
+    scheduleSave();
+    toast(`✅ 已同步至《${res.displayName}》${res.floor} · ${res.roomName}（共 ${res.roomRenderCount} 张）`, 'success');
+    try {
+      window.parent?.postMessage({ type: 'ss-pipeline-delivered', ...res }, '*');
+    } catch {}
+    closeDeliverArchModal();
+  } catch (err) {
+    toast(`同步失败：${err.message}`, 'warn');
+  } finally {
+    btnConfirmDeliverModal.disabled = false;
+  }
+});
 
 boot();

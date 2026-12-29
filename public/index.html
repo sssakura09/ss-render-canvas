@@ -441,6 +441,59 @@
     </div>
   </div>
 
+  <!-- Floating Right-Click Context Menu for Image / Render Cards -->
+  <div id="nodeContextMenu" class="canvas-ctx-menu hidden">
+    <button type="button" class="canvas-ctx-item primary" id="ctxDeliverToArch">🏛️ 确认定稿 · 发送给 3D 交互师</button>
+    <button type="button" class="canvas-ctx-item" id="ctxDownloadNode">💾 保存图片到本地</button>
+  </div>
+
+  <!-- Modal: Deliver Finalized Render Directly to 3D Interactive Room -->
+  <div id="deliverArchModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog modal-md" style="width:460px;">
+      <div class="modal-header">
+        <h3>🏛️ 发送定稿效果图给 3D 交互师</h3>
+        <button id="btnCloseDeliverModal" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body" style="gap:12px;">
+        <div class="deliver-preview-row">
+          <img id="deliverPreviewImg" class="deliver-preview-thumb" alt="效果图预览" />
+          <div class="deliver-preview-meta">
+            <div class="deliver-preview-title" id="deliverPreviewTitle">定稿效果图</div>
+            <div class="deliver-preview-sub">确认后自动复制到对应 3D 方案的 <code>renders/</code> 并写入该空间 <code>renders.json</code>，同步通知交互师与云端 Muse。</div>
+          </div>
+        </div>
+        <div class="deliver-field">
+          <label for="deliverProjectSelect">目标 3D 交互方案</label>
+          <select id="deliverProjectSelect"></select>
+        </div>
+        <div class="deliver-field">
+          <label for="deliverRoomSelect">对应楼层 / 空间</label>
+          <select id="deliverRoomSelect"></select>
+        </div>
+        <div id="deliverCustomRoomRow" class="deliver-custom-row hidden">
+          <input id="deliverCustomFloor" type="text" placeholder="楼层，如 1F" value="1F" style="width:92px;" />
+          <input id="deliverCustomRoom" type="text" placeholder="空间名称，如 客卧一" style="flex:1;" />
+        </div>
+        <div class="deliver-field">
+          <label for="deliverLabelInput">效果图名称（可选）</label>
+          <input id="deliverLabelInput" type="text" placeholder="例如：一楼客厅 · 日景定稿" />
+        </div>
+        <div class="deliver-field">
+          <label for="deliverModeSelect">同步方式</label>
+          <select id="deliverModeSelect">
+            <option value="append">追加到该空间（保留已有效果图）</option>
+            <option value="replace">替换该空间主图（保留已校准机位）</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelDeliverModal" class="btn-outline">取消</button>
+        <button id="btnConfirmDeliverModal" class="btn-solid" style="background:linear-gradient(135deg,#e6ce96,#c9ae72);color:#17191c;">✅ 确认并同步给 3D 交互师</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container"></div>
   <script type="module" src="/app.js"></script>
 </body>
