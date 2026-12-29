@@ -1,0 +1,30 @@
+# SS Render Canvas · Muse ↔ Antigravity 协同开发指南
+
+本仓库 `sssakura09/ss-render-canvas`（主分支 `main`）是 **SS 效果图无限画布** 的完整程序代码库，配套工程数据存放在 Google Drive `SS-Render-Canvas-Data/projects/`（本地通过软链 `data/projects` 挂载），主工作台与 3D 交互方案位于兄弟仓库 `sssakura09/antigravity-arch-workspace`。
+
+---
+
+## 1. Muse 与 Antigravity 分工
+
+- **Muse 可以直接做的（吃 Muse 额度）**：
+  - 修改画布前端 UI、节点卡片交互、快捷键、提示词面板、连线与红框批注界面（`public/index.html`、`public/app.js`、`public/styles.css`）；
+  - 修改本地后端 API、节点管理、云端清理、与 SS STUDIO 的联动逻辑（`server.mjs`）；
+  - 直接编辑 Google Drive `SS-Render-Canvas-Data/projects/<projectId>/canvas.json` 调整节点布局、批量润色提示词、清理不要的卡片（写入时务必保证 JSON 合法完整）。
+- **回到 Mac 本地 App 执行的**：
+  - 调用 **Antigravity 内置 Nano Banana / AI Studio 侧边浏览器** 或 **内置豆包 5.5** 实际生成渲染图。
+
+---
+
+## 2. 关键文件结构
+
+- `server.mjs`：本地 Node 服务（默认 `http://127.0.0.1:43288`），提供画布 CRUD、图片存储与孤儿图清理（`POST /api/projects/:id/cleanup-images`）、SS STUDIO 3D 方案对接（`POST /api/studio/deliver-render`）。
+- `public/index.html`、`public/app.js`、`public/styles.css`：纯原生 HTML/JS/CSS 无限画布前端，零构建步骤。
+- `electron/main.cjs`：桌面壳入口（平时嵌入在 `SS AI STUDIO.app` 内运行）。
+- `data/projects/`：已加入 `.gitignore`，统一通过 Google Drive `SS-Render-Canvas-Data/projects/` 同步，**切勿把 `data/projects/` 或图片提交进 Git**。
+
+---
+
+## 3. 同步方式
+
+- Muse 修改代码后直接 `git pull --rebase origin main` 并推送到 `main`；
+- 用户在 Mac 打开 `SS AI STUDIO.app` → **「SS · 老板」电脑** → 点击 **「🔄 与 Muse 全平台双向同步」** 即可同时拉取本仓库与 `antigravity-arch-workspace` 的全部更新，并在 Google Drive 自动清理画布中已删除的旧图。
