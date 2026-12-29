@@ -1222,19 +1222,95 @@ async function handleApi(req, res, parsedUrl) {
     }
   }
 
-  // Studio Bridge: deliver a finalized render directly into a 3D arch project room
+  // Studio Bridge: deliver a finalized render directly into a 3D arch project room (supports both local & cloud-only nodes!)
   if (pathname === '/api/studio/deliver-render' && method === 'POST') {
     const body = await readJsonBody(req);
     const projectId = sanitizeId(body.projectId || '');
+    let node = null;
+    if (projectId && body.nodeId) {
+      try {
+        const state = await loadProject(projectId);
+        node = (state.nodes || []).find((n) => n.id === body.nodeId) || null;
+      } catch {}
+    }
+
     let sourcePath = '';
-    if (body.imageUrl && String(body.imageUrl).includes('/images/')) {
-      const fname = path.basename(decodeURIComponent(String(body.imageUrl).split('?')[0]));
-      const candidate = path.join(projectImagesDir(projectId), fname);
-      if (fs.existsSync(candidate)) sourcePath = candidate;
+    const urlCandidates = [body.imageUrl, node?.imageUrl, body.annotatedImageUrl, node?.annotatedImageUrl].filter(Boolean);
+    for (const u of urlCandidates) {
+      const us = String(u);
+      if (us.includes('/images/')) {
+        const fname = path.basename(decodeURIComponent(us.split('?')[0]));
+        const candidate = path.join(projectImagesDir(projectId), fname);
+        if (fs.existsSync(candidate)) {
+          sourcePath = candidate;
+          break;
+        }
+      }
     }
-    if (!sourcePath && body.imagePath && fs.existsSync(body.imagePath)) {
-      sourcePath = body.imagePath;
+    if (!sourcePath) {
+      for (const p of [body.imagePath, node?.imagePath]) {
+        if (p && fs.existsSync(p)) {
+          sourcePath = p;
+          break;
+        }
+      }
     }
+
+    // Cloud-only Doubao 5.5 / Jimeng / proxy-image fallback: download once into project images/ so 3D scheme receives a real local file!
+    if (!sourcePath) {
+      let remoteUrl = '';
+      if (body.cloudUrl && /^https?:\/\//i.test(String(body.cloudUrl))) {
+        remoteUrl = String(body.cloudUrl);
+      } else if (node?.cloudUrl && /^https?:\/\//i.test(String(node.cloudUrl))) {
+        remoteUrl = String(node.cloudUrl);
+      }
+      if (!remoteUrl) {
+        for (const u of urlCandidates) {
+          const us = String(u);
+          if (us.startsWith('/api/proxy-image')) {
+            try {
+              const qp = new URL(us, 'http://127.0.0.1').searchParams.get('url');
+              if (qp && /^https?:\/\//i.test(qp)) {
+                remoteUrl = qp;
+                break;
+              }
+            } catch {}
+          } else if (/^https?:\/\//i.test(us)) {
+            remoteUrl = us;
+            break;
+          }
+        }
+      }
+      if (remoteUrl) {
+        try {
+          const referer = remoteUrl.includes('jianying') || remoteUrl.includes('jimeng')
+            ? 'https://jimeng.jianying.com/'
+            : 'https://www.doubao.com/';
+          const upstream = await fetch(remoteUrl, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              Referer: referer,
+            },
+            signal: AbortSignal.timeout(25000),
+          });
+          if (!upstream.ok) {
+            return sendJson(res, 502, { ok: false, error: `拉取云端效果图失败 (HTTP ${upstream.status})，可能链接已过期` });
+          }
+          const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+          const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          const imgDir = projectImagesDir(projectId);
+          await fsp.mkdir(imgDir, { recursive: true });
+          const suffix = sanitizeId(body.nodeId || 'img').slice(-6) || 'img';
+          const destPath = path.join(imgDir, `delivered_${Date.now()}_${suffix}${ext}`);
+          await fsp.writeFile(destPath, buf);
+          sourcePath = destPath;
+        } catch (err) {
+          return sendJson(res, 502, { ok: false, error: `下载云端效果图失败：${err.message}` });
+        }
+      }
+    }
+
     if (!sourcePath) return sendJson(res, 400, { ok: false, error: '未在本地画布目录找到该效果图文件' });
     try {
       const r = await fetch('http://127.0.0.1:43388/api/pipeline/deliver-render', {
@@ -1310,6 +1386,22 @@ async function handleApi(req, res, parsedUrl) {
     if (sub === '' && method === 'PUT') {
       const body = await readJsonBody(req);
       const existing = await loadProject(projectId);
+      // Stale-tab shrink-guard: block overwriting a richer canvas with a drastically smaller stale client snapshot
+      if (
+        Array.isArray(existing.nodes) &&
+        existing.nodes.length >= 15 &&
+        Array.isArray(body.nodes) &&
+        !body.forceShrink &&
+        existing.nodes.length - body.nodes.length >= 10 &&
+        body.nodes.length <= existing.nodes.length * 0.4
+      ) {
+        return sendJson(res, 409, {
+          ok: false,
+          conflict: true,
+          error: '检测到云端画布节点数远多于当前页，已拦截覆盖，请刷新画布加载最新节点',
+          serverNodeCount: existing.nodes.length,
+        });
+      }
       const next = {
         ...existing,
         name: body.name ?? existing.name,

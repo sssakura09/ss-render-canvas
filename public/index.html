@@ -443,7 +443,7 @@
 
   <!-- Floating Right-Click Context Menu for Image / Render Cards -->
   <div id="nodeContextMenu" class="canvas-ctx-menu hidden">
-    <button type="button" class="canvas-ctx-item primary" id="ctxDeliverToArch">🏛️ 确认定稿 · 发送给 3D 交互师</button>
+    <button type="button" class="canvas-ctx-item primary" id="ctxDeliverToArch">🏛️ 添加到交互方案空间（同步配色与视角）</button>
     <button type="button" class="canvas-ctx-item" id="ctxDownloadNode">💾 保存图片到本地</button>
   </div>
 
@@ -460,7 +460,7 @@
           <img id="deliverPreviewImg" class="deliver-preview-thumb" alt="效果图预览" />
           <div class="deliver-preview-meta">
             <div class="deliver-preview-title" id="deliverPreviewTitle">定稿效果图</div>
-            <div class="deliver-preview-sub">确认后自动复制到对应 3D 方案的 <code>renders/</code> 并写入该空间 <code>renders.json</code>，同步通知交互师与云端 Muse。</div>
+            <div class="deliver-preview-sub">确认后自动上传至对应 3D 空间，打开交互方案时自动提取配色更新白模颜色并校准 3D 视角（如视角微偏可随时点「🎯 校准机位」手动微调）。</div>
           </div>
         </div>
         <div class="deliver-field">
@@ -483,7 +483,7 @@
           <label for="deliverModeSelect">同步方式</label>
           <select id="deliverModeSelect">
             <option value="append">追加到该空间（保留已有效果图）</option>
-            <option value="replace">替换该空间主图（保留已校准机位）</option>
+            <option value="replace">替换该空间主图（自动重新校准视角与配色）</option>
           </select>
         </div>
       </div>

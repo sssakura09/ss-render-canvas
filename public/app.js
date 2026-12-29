@@ -2552,6 +2552,18 @@ function bindEvents() {
   viewportEl.addEventListener('contextmenu', (e) => {
     if (e.target.closest('input, textarea')) return;
     e.preventDefault();
+    // Reliable macOS right-click menu trigger on any image/render card (including trackpad two-finger click)
+    if (!dragState?.moved) {
+      const cardEl = e.target.closest('.node-card');
+      if (cardEl) {
+        const hitNode = state.nodes.find((n) => n.id === cardEl.dataset.nodeId);
+        if (hitNode && (hitNode.imageUrl || hitNode.annotatedImageUrl || hitNode.cloudUrl)) {
+          openNodeContextMenu(hitNode, e.clientX, e.clientY);
+        }
+      } else {
+        closeNodeContextMenu();
+      }
+    }
   });
 
   viewportEl.addEventListener('pointerdown', (e) => {
@@ -2715,7 +2727,7 @@ function bindEvents() {
         const cardEl = e.target.closest('.node-card');
         if (cardEl) {
           const hitNode = state.nodes.find((n) => n.id === cardEl.dataset.nodeId);
-          if (hitNode && (hitNode.imageUrl || hitNode.annotatedImageUrl)) {
+          if (hitNode && (hitNode.imageUrl || hitNode.annotatedImageUrl || hitNode.cloudUrl)) {
             openNodeContextMenu(hitNode, e.clientX, e.clientY);
           }
         } else {
@@ -3456,12 +3468,15 @@ function populateDeliverRooms(archProjId, preselectRoomKey = '') {
 
 async function openDeliverArchModal(node) {
   closeNodeContextMenu();
-  if (!deliverArchModal || !(node?.imageUrl || node?.annotatedImageUrl)) {
+  if (!deliverArchModal || !(node?.imageUrl || node?.annotatedImageUrl || node?.cloudUrl)) {
     toast('当前节点暂无可发送的效果图', 'warn');
     return;
   }
   deliverTargetNode = node;
-  deliverPreviewImg.src = node.imageUrl || node.annotatedImageUrl;
+  deliverPreviewImg.src =
+    node.imageUrl ||
+    node.annotatedImageUrl ||
+    (node.cloudUrl ? `/api/proxy-image?url=${encodeURIComponent(node.cloudUrl)}` : '');
   deliverPreviewTitle.textContent = node.title || '定稿效果图';
   deliverLabelInput.value = node.deliveredTo?.label || '';
   deliverModeSelect.value = 'append';
@@ -3539,8 +3554,9 @@ btnConfirmDeliverModal?.addEventListener('click', async () => {
     const payload = {
       projectId: state.projectId,
       nodeId: deliverTargetNode.id,
-      imageUrl: deliverTargetNode.imageUrl || deliverTargetNode.annotatedImageUrl,
+      imageUrl: deliverTargetNode.imageUrl || deliverTargetNode.annotatedImageUrl || '',
       imagePath: deliverTargetNode.imagePath || '',
+      cloudUrl: deliverTargetNode.cloudUrl || '',
       targetProjectId,
       floor,
       roomName,
@@ -3559,7 +3575,7 @@ btnConfirmDeliverModal?.addEventListener('click', async () => {
     };
     renderNodes();
     scheduleSave();
-    toast(`✅ 已同步至《${res.displayName}》${res.floor} · ${res.roomName}（共 ${res.roomRenderCount} 张）`, 'success');
+    toast(`✅ 已添加到《${res.displayName}》${res.floor} · ${res.roomName}（打开交互方案将自动更新白模配色与校准视角）`, 'success');
     try {
       window.parent?.postMessage({ type: 'ss-pipeline-delivered', ...res }, '*');
     } catch {}
