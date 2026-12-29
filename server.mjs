@@ -314,8 +314,16 @@ function collectReferencedImageFiles(state, taskData) {
 async function pruneOrphanImagesNow(projectId, minAgeMs = 0) {
   const imgDir = projectImagesDir(projectId);
   if (!fs.existsSync(imgDir)) return { removedCount: 0, freedBytes: 0 };
-  const state = await loadProject(projectId);
-  const taskData = await loadTasks(projectId);
+  let state, taskData;
+  try {
+    state = await loadProject(projectId);
+    taskData = await loadTasks(projectId);
+  } catch (err) {
+    return { skipped: true, reason: `invalid-json: ${err.message}`, removedCount: 0, freedBytes: 0 };
+  }
+  if (!state || !Array.isArray(state.nodes)) {
+    return { skipped: true, reason: 'invalid-canvas-nodes', removedCount: 0, freedBytes: 0 };
+  }
   const used = collectReferencedImageFiles(state, taskData);
   const files = await fsp.readdir(imgDir);
   const now = Date.now();
@@ -329,6 +337,11 @@ async function pruneOrphanImagesNow(projectId, minAgeMs = 0) {
       const st = await fsp.stat(full);
       if (!st.isFile()) continue;
       if (minAgeMs > 0 && now - st.mtimeMs < minAgeMs) continue;
+      const timer = pendingImageDeletions.get(full);
+      if (timer) {
+        clearTimeout(timer);
+        pendingImageDeletions.delete(full);
+      }
       await fsp.unlink(full);
       removedCount++;
       freedBytes += st.size;
