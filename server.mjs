@@ -1032,26 +1032,55 @@ async function handleApi(req, res, parsedUrl) {
 
     let targetNode = task?.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
 
-    // Prevent duplicate sync of the exact same cloudUrl (compare pathname too in case CDN signature refreshed)
-    const cloudKey = (() => {
+    // Prevent duplicate sync of the exact same cloudUrl AND auto-upgrade watermarked/thumb URLs in-place!
+    const canonicalCloudBaseKey = (rawUrl) => {
       try {
-        const u = new URL(cloudUrl);
-        return `${u.origin}${u.pathname}`;
+        const u = new URL(rawUrl);
+        return `${u.origin}${u.pathname.replace(/~tplv-[^/?#]+$/i, '')}`;
       } catch {
-        return cloudUrl;
+        return String(rawUrl || '');
       }
-    })();
+    };
+    const cloudQualityRank = (rawUrl) => {
+      const s = String(rawUrl || '');
+      const isThumb = /cthumb|thumb/i.test(s);
+      const isWatermarked = /(?:lwm\d*|watermark)/i.test(s) && !/wm0/i.test(s);
+      return (!isThumb ? 10 : 0) + (!isWatermarked ? 5 : 0);
+    };
+    const cloudKey = canonicalCloudBaseKey(cloudUrl);
+    const nextRank = cloudQualityRank(cloudUrl);
     const alreadySynced = state.nodes.find((n) => {
       if (!n.cloudUrl) return false;
       if (n.cloudUrl === cloudUrl) return true;
-      try {
-        const u = new URL(n.cloudUrl);
-        return `${u.origin}${u.pathname}` === cloudKey;
-      } catch {
-        return false;
-      }
+      return canonicalCloudBaseKey(n.cloudUrl) === cloudKey;
     });
     if (alreadySynced) {
+      const prevRank = cloudQualityRank(alreadySynced.cloudUrl);
+      if (nextRank > prevRank) {
+        alreadySynced.cloudUrl = cloudUrl;
+        alreadySynced.imageUrl = proxiedUrl;
+        alreadySynced.revealToken = Date.now();
+        alreadySynced.updatedAt = new Date().toISOString();
+        let taskUpdated = false;
+        for (const t of allTasks) {
+          if (t.resultNodeId === alreadySynced.id) {
+            t.cloudUrl = cloudUrl;
+            taskUpdated = true;
+          }
+        }
+        if (taskUpdated) {
+          await saveTasks(targetProject, taskData);
+          broadcast('tasks_updated', { projectId: targetProject, tasks: taskData.tasks });
+        }
+        await saveProject(targetProject, state);
+        broadcast('canvas_updated', {
+          projectId: targetProject,
+          reason: 'doubao_watermark_upgraded',
+          nodeId: alreadySynced.id,
+          revealNodeId: alreadySynced.id,
+        });
+        return sendJson(res, 200, { ok: true, upgraded: true, node: alreadySynced });
+      }
       return sendJson(res, 200, { ok: true, duplicate: true, node: alreadySynced });
     }
 

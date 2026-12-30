@@ -25,14 +25,35 @@ let doubaoActiveTaskResolved = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function normalizeImageKey(url) {
+function canonicalBaseKey(url) {
   if (!url) return '';
   try {
     const u = new URL(url);
-    return `${u.origin}${u.pathname}`;
+    return `${u.origin}${u.pathname.replace(/~tplv-[^/?#]+$/i, '')}`;
   } catch {
     return String(url);
   }
+}
+
+function isWatermarkedUrl(url) {
+  const s = String(url || '');
+  return /(?:lwm\d*|watermark)/i.test(s) && !/wm0/i.test(s);
+}
+
+function isThumbUrl(url) {
+  return /cthumb|thumb/i.test(String(url || ''));
+}
+
+function cloudQualityRank(url) {
+  return (!isThumbUrl(url) ? 10 : 0) + (!isWatermarkedUrl(url) ? 5 : 0);
+}
+
+function qualityKey(url) {
+  return `${canonicalBaseKey(url)}|${isWatermarkedUrl(url) ? 'wm' : 'clean'}|${isThumbUrl(url) ? 'thumb' : 'full'}`;
+}
+
+function normalizeImageKey(url) {
+  return canonicalBaseKey(url);
 }
 
 function getJson(urlPath) {
@@ -381,17 +402,22 @@ async function scanGeneratedImagesInWebview(wc) {
         return true;
       });
 
-      return imgs.map((img) => {
+      const rawList = imgs.map((img) => {
         const url = img.currentSrc || img.getAttribute('src');
         let key = url;
         try {
           const u = new URL(url);
-          key = u.origin + u.pathname;
+          key = u.origin + u.pathname.replace(/~tplv-[^/?#]+$/i, '');
         } catch {}
+        const s = String(url || '');
+        const isThumb = /cthumb|thumb/i.test(s);
+        const isWm = /(?:lwm\\d*|watermark)/i.test(s) && !/wm0/i.test(s);
+        const rank = (!isThumb ? 10 : 0) + (!isWm ? 5 : 0);
         const r = img.getBoundingClientRect();
         return {
           url,
           key,
+          rank,
           w: img.naturalWidth,
           h: img.naturalHeight,
           rw: Math.round(r.width),
@@ -399,6 +425,16 @@ async function scanGeneratedImagesInWebview(wc) {
           top: Math.round(r.top),
         };
       });
+
+      // Deduplicate by canonical base ID so low-res cthumb variants never duplicate full cgen renders
+      const bestByBase = new Map();
+      for (const item of rawList) {
+        const prev = bestByBase.get(item.key);
+        if (!prev || item.rank > prev.rank || (item.rank === prev.rank && item.w > prev.w)) {
+          bestByBase.set(item.key, item);
+        }
+      }
+      return Array.from(bestByBase.values());
     })();
   `);
 }
@@ -409,7 +445,7 @@ function startDoubaoAutoSyncWatcher(wc) {
   setTimeout(async () => {
     try {
       const initial = await scanGeneratedImagesInWebview(wc);
-      for (const item of initial) seenDoubaoCloudUrls.add(item.key || normalizeImageKey(item.url));
+      for (const item of initial) seenDoubaoCloudUrls.add(qualityKey(item.url));
     } catch {}
   }, 2200);
 
@@ -420,11 +456,11 @@ function startDoubaoAutoSyncWatcher(wc) {
     if (doubaoBatchRunning) return;
     try {
       const found = await scanGeneratedImagesInWebview(doubaoWebContents);
-      const fresh = found.filter((item) => !seenDoubaoCloudUrls.has(item.key || normalizeImageKey(item.url)));
+      const fresh = found.filter((item) => !seenDoubaoCloudUrls.has(qualityKey(item.url)));
       if (fresh.length === 0) return;
 
       for (const item of fresh) {
-        seenDoubaoCloudUrls.add(item.key || normalizeImageKey(item.url));
+        seenDoubaoCloudUrls.add(qualityKey(item.url));
         await postJson('/api/sync-cloud-image', {
           cloudUrl: item.url,
           engineLabel: ingestContext.engineLabel || '豆包 5.5',
@@ -1228,21 +1264,31 @@ ipcMain.handle('sync-latest-doubao', async () => {
     // Compare against the ACTUAL canvas nodes (not just in-memory seen set) so missing images from a multi-image reply
     // or after an app restart are ALWAYS discovered and synced in one click!
     const activeProjId = ingestContext.projectId || 'default-studio';
-    const alreadyOnCanvas = new Set();
+    const canvasByBase = new Map();
     try {
       const projData = await getJson(`/api/projects/${encodeURIComponent(activeProjId)}`);
       for (const n of projData?.project?.nodes || []) {
-        if (n.cloudUrl) alreadyOnCanvas.add(normalizeImageKey(n.cloudUrl));
+        if (!n.cloudUrl) continue;
+        const bk = canonicalBaseKey(n.cloudUrl);
+        const r = cloudQualityRank(n.cloudUrl);
+        const prev = canvasByBase.get(bk);
+        if (!prev || r > prev.rank) canvasByBase.set(bk, { url: n.cloudUrl, rank: r });
       }
     } catch {}
 
-    const missingFromCanvas = found.filter((x) => !alreadyOnCanvas.has(x.key || normalizeImageKey(x.url)));
-    const targets = missingFromCanvas.length > 0 ? missingFromCanvas : [found[found.length - 1]];
+    const eligible = found.filter((x) => {
+      const bk = canonicalBaseKey(x.url);
+      const existing = canvasByBase.get(bk);
+      if (!existing) return true;
+      return cloudQualityRank(x.url) > existing.rank;
+    });
+    const targets = eligible.length > 0 ? eligible : [found[found.length - 1]];
     let lastRes = null;
     let syncedCount = 0;
+    let upgradedCount = 0;
 
     for (const item of targets) {
-      seenDoubaoCloudUrls.add(item.key || normalizeImageKey(item.url));
+      seenDoubaoCloudUrls.add(qualityKey(item.url));
       const targetTaskId =
         (doubaoActiveTaskIds.length > 0 ? doubaoActiveTaskIds.shift() : null) ||
         doubaoActiveTaskId ||
@@ -1258,10 +1304,17 @@ ipcMain.handle('sync-latest-doubao', async () => {
         parentNodeId: ingestContext.parentNodeId,
         taskId: targetTaskId,
       });
-      if (!lastRes?.duplicate) syncedCount++;
+      if (lastRes?.upgraded) upgradedCount++;
+      else if (!lastRes?.duplicate) syncedCount++;
     }
 
-    return { ok: true, node: lastRes?.node, duplicate: syncedCount === 0 && Boolean(lastRes?.duplicate), syncedCount };
+    return {
+      ok: true,
+      node: lastRes?.node,
+      duplicate: syncedCount === 0 && upgradedCount === 0 && Boolean(lastRes?.duplicate),
+      syncedCount,
+      upgradedCount,
+    };
   } catch (err) {
     return { ok: false, error: err?.message || '同步失败' };
   }

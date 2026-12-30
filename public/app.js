@@ -337,17 +337,27 @@ function scheduleSave(opts = {}) {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     if (!state.projectId) return;
+    const payload = JSON.stringify({
+      name: state.projectName,
+      viewport: state.viewport,
+      nodes: state.nodes,
+      edges: state.edges,
+    });
+    const doSave = () => api(`/api/projects/${state.projectId}`, { method: 'PUT', body: payload });
     try {
-      await api(`/api/projects/${state.projectId}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          name: state.projectName,
-          viewport: state.viewport,
-          nodes: state.nodes,
-          edges: state.edges,
-        }),
-      });
+      await doSave();
     } catch (err) {
+      // Transient retry once in case local server restarted briefly
+      if (/failed to fetch|network/i.test(String(err?.message || ''))) {
+        await new Promise((r) => setTimeout(r, 700));
+        try {
+          await doSave();
+          return;
+        } catch (retryErr) {
+          toast(`保存失败：${retryErr.message}`, 'warn');
+          return;
+        }
+      }
       toast(`保存失败：${err.message}`, 'warn');
     }
   }, 260);
@@ -3092,7 +3102,8 @@ function bindEvents() {
     }
     const r = await window.renderCanvasDesktop.syncLatestDoubao();
     if (!r?.ok) toast(r?.error || '未检测到豆包最新大图', 'warn');
-    else if (r.duplicate) toast('最新一张豆包图已经在画布上了', 'info');
+    else if (r.upgradedCount > 0) toast(`✓ 已将 ${r.upgradedCount} 张效果图更新为无水印高清版！`, 'success');
+    else if (r.duplicate) toast('最新一张豆包图已经在画布上了（若刚关闭水印，请先点右侧 ↻ 刷新豆包再点同步）', 'info');
     else toast('已将豆包最新成品云端同步到画布（不占本地空间）', 'success');
   });
 
