@@ -402,17 +402,91 @@ async function scanGeneratedImagesInWebview(wc) {
         return true;
       });
 
+      const rankUrl = (u) => {
+        const s = String(u || '');
+        const isThumb = /cthumb|thumb/i.test(s);
+        const isCleanStrong = /(?:wm0|ori_raw|raw_image|no_wm)/i.test(s);
+        const isWm = /(?:lwm\\d*|watermark)/i.test(s) && !isCleanStrong;
+        return (!isThumb ? 10 : 0) + (isCleanStrong ? 8 : !isWm ? 5 : 0);
+      };
+
+      const extractUuid = (u) => {
+        const m = String(u || '').match(/rc_gen_image\\/([a-f0-9-]+)/i);
+        return m ? m[1].toLowerCase() : '';
+      };
+
+      const scanObjectForCleanUrl = (obj, uuid, best, depth, seen) => {
+        if (!obj || depth > 4 || seen.size > 140) return;
+        if (typeof obj === 'string') {
+          if (obj.startsWith('https://') && obj.includes('rc_gen_image/') && (!uuid || obj.toLowerCase().includes(uuid))) {
+            const r = rankUrl(obj);
+            if (r > best.rank) {
+              best.url = obj;
+              best.rank = r;
+            }
+          }
+          return;
+        }
+        if (typeof obj !== 'object' || seen.has(obj)) return;
+        seen.add(obj);
+        if (Array.isArray(obj)) {
+          const lim = Math.min(obj.length, 16);
+          for (let i = 0; i < lim; i++) scanObjectForCleanUrl(obj[i], uuid, best, depth + 1, seen);
+          return;
+        }
+        const keys = Object.keys(obj);
+        const lim = Math.min(keys.length, 32);
+        for (let i = 0; i < lim; i++) {
+          const k = keys[i];
+          if (k === 'return' || k === 'child' || k === 'sibling' || k === 'alternate' || k === 'stateNode' || k === '_owner') continue;
+          try {
+            scanObjectForCleanUrl(obj[k], uuid, best, depth + 1, seen);
+          } catch {}
+        }
+      };
+
+      const findFiberCleanUrl = (el, uuid, initialUrl, initialRank) => {
+        const best = { url: initialUrl, rank: initialRank };
+        if (!uuid) return best;
+        // Check 1: Read-only fetch sniffer map populated from Doubao API JSON responses
+        try {
+          const sniffed = window.__rcCleanImageMap?.get(uuid);
+          if (sniffed?.url && sniffed.rank > best.rank) {
+            best.url = sniffed.url;
+            best.rank = sniffed.rank;
+          }
+        } catch {}
+        // Check 2: Walk up React Fiber props on up to 12 ancestors for image_ori_raw / wm0 URLs
+        let cur = el;
+        for (let hop = 0; hop < 12 && cur; hop++) {
+          try {
+            const pKey = Object.keys(cur).find((k) => k.startsWith('__reactProps$') || k.startsWith('__reactFiber$'));
+            if (pKey) {
+              const fiberOrProps = cur[pKey];
+              if (fiberOrProps?.memoizedProps) {
+                scanObjectForCleanUrl(fiberOrProps.memoizedProps, uuid, best, 0, new Set());
+              } else {
+                scanObjectForCleanUrl(fiberOrProps, uuid, best, 0, new Set());
+              }
+            }
+          } catch {}
+          cur = cur.parentElement;
+        }
+        return best;
+      };
+
       const rawList = imgs.map((img) => {
-        const url = img.currentSrc || img.getAttribute('src');
+        const domUrl = img.currentSrc || img.getAttribute('src');
+        const domRank = rankUrl(domUrl);
+        const uuid = extractUuid(domUrl);
+        const upgraded = findFiberCleanUrl(img, uuid, domUrl, domRank);
+        const url = upgraded.url || domUrl;
+        const rank = upgraded.rank;
         let key = url;
         try {
           const u = new URL(url);
           key = u.origin + u.pathname.replace(/~tplv-[^/?#]+$/i, '');
         } catch {}
-        const s = String(url || '');
-        const isThumb = /cthumb|thumb/i.test(s);
-        const isWm = /(?:lwm\\d*|watermark)/i.test(s) && !/wm0/i.test(s);
-        const rank = (!isThumb ? 10 : 0) + (!isWm ? 5 : 0);
         const r = img.getBoundingClientRect();
         return {
           url,
@@ -439,8 +513,74 @@ async function scanGeneratedImagesInWebview(wc) {
   `);
 }
 
+function installDoubaoCleanUrlSniffer(wc) {
+  if (!wc || wc.isDestroyed()) return;
+  const inject = () => {
+    if (wc.isDestroyed()) return;
+    wc.executeJavaScript(`
+      (() => {
+        if (window.__rcCleanSnifferInstalled) return;
+        window.__rcCleanSnifferInstalled = true;
+        window.__rcCleanImageMap = window.__rcCleanImageMap || new Map();
+
+        const rankUrl = (u) => {
+          const s = String(u || '');
+          const isThumb = /cthumb|thumb/i.test(s);
+          const isCleanStrong = /(?:wm0|ori_raw|raw_image|no_wm)/i.test(s);
+          const isWm = /(?:lwm\\d*|watermark)/i.test(s) && !isCleanStrong;
+          return (!isThumb ? 10 : 0) + (isCleanStrong ? 8 : !isWm ? 5 : 0);
+        };
+
+        const recordUrlsFromText = (text) => {
+          if (!text || text.indexOf('rc_gen_image') === -1) return;
+          const norm = text
+            .replace(/\\\\u0026/gi, '&')
+            .replace(/\\u0026/gi, '&')
+            .replace(/\\\\\\//g, '/')
+            .replace(/\\\\"/g, '"');
+          const re = /https:\\/\\/[^"'\\s<>\\\\]+rc_gen_image\\/([a-f0-9-]+)[^"'\\s<>\\\\]*/gi;
+          let m;
+          while ((m = re.exec(norm)) !== null) {
+            const fullUrl = m[0];
+            const uuid = (m[1] || '').toLowerCase();
+            if (!uuid) continue;
+            const rank = rankUrl(fullUrl);
+            const prev = window.__rcCleanImageMap.get(uuid);
+            if (!prev || rank > prev.rank) {
+              window.__rcCleanImageMap.set(uuid, { url: fullUrl, rank });
+            }
+          }
+        };
+
+        const origFetch = window.fetch;
+        if (typeof origFetch === 'function') {
+          window.fetch = function (...args) {
+            const reqUrl = String((args[0] && (args[0].url || args[0])) || '');
+            const p = origFetch.apply(this, args);
+            if (/doubao\\.com|jianying\\.com|\\/(samantha|chat|im|creation|image)\\//i.test(reqUrl)) {
+              p.then((res) => {
+                try {
+                  const ct = (res && res.headers && res.headers.get('content-type')) || '';
+                  if (/json|text|event-stream/i.test(ct)) {
+                    res.clone().text().then(recordUrlsFromText).catch(() => {});
+                  }
+                } catch {}
+              }).catch(() => {});
+            }
+            return p;
+          };
+        }
+      })();
+    `).catch(() => {});
+  };
+  inject();
+  wc.on('dom-ready', inject);
+  wc.on('did-finish-load', inject);
+}
+
 function startDoubaoAutoSyncWatcher(wc) {
   if (doubaoPollTimer) clearInterval(doubaoPollTimer);
+  installDoubaoCleanUrlSniffer(wc);
   // Snapshot already-visible images so we don't spam old history on first open
   setTimeout(async () => {
     try {
