@@ -173,13 +173,23 @@ function setupDoubaoPartition() {
 async function focusComposerInWebview(wc) {
   return wc.executeJavaScript(`
     (() => {
-      const candidates = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'))
-        .filter((el) => {
-          const r = el.getBoundingClientRect();
-          const st = getComputedStyle(el);
-          return r.width > 100 && r.height > 20 && st.visibility !== 'hidden' && st.display !== 'none' && !el.disabled;
-        });
-      if (!candidates.length) return { found: false };
+      const all = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'));
+      const sized = all.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 100 && r.height >= 18 && !el.disabled;
+      });
+      const candidates = sized.filter((el) => {
+        const st = getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none';
+      });
+      if (!candidates.length) {
+        return {
+          found: false,
+          url: location.href,
+          vis: document.visibilityState,
+          hiddenCount: sized.length,
+        };
+      }
       // Prefer the widest / bottom-most main prompt composer
       candidates.sort((a, b) => {
         const ra = a.getBoundingClientRect();
@@ -944,6 +954,7 @@ async function pushSingleItemToDoubao(wc, payload) {
     await sleep(500);
   }
   if (!focused?.found) {
+    console.warn('[RenderCanvas Desktop] focusComposerInWebview failed:', JSON.stringify(focused));
     return {
       ok: false,
       needsLogin: true,
@@ -997,6 +1008,47 @@ async function pushSingleItemToDoubao(wc, payload) {
     await sleep(80);
     await wc.insertText(prompt);
     await sleep(300);
+    // Fallback if background focus ever dropped wc.insertText()
+    const insertedLen = await getComposerTextLength(wc);
+    if (insertedLen < Math.min(10, prompt.trim().length)) {
+      await wc
+        .executeJavaScript(`
+          ((text) => {
+            const candidates = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'))
+              .filter((el) => {
+                const r = el.getBoundingClientRect();
+                const st = getComputedStyle(el);
+                return r.width > 100 && r.height >= 18 && st.visibility !== 'hidden' && st.display !== 'none' && !el.disabled;
+              });
+            if (!candidates.length) return false;
+            candidates.sort((a, b) => {
+              const ra = a.getBoundingClientRect();
+              const rb = b.getBoundingClientRect();
+              return (rb.width * Math.min(rb.height, 200)) - (ra.width * Math.min(ra.height, 200));
+            });
+            const el = candidates[0];
+            el.focus();
+            el.click();
+            if (el.tagName === 'TEXTAREA') {
+              const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+              if (setter) setter.call(el, text);
+              else el.value = text;
+              el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return true;
+            }
+            document.execCommand('selectAll', false, null);
+            const ok = document.execCommand('insertText', false, text);
+            if (!ok) {
+              el.textContent = text;
+              el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+            }
+            return true;
+          })(${JSON.stringify(prompt)});
+        `)
+        .catch(() => {});
+      await sleep(300);
+    }
   }
 
   let submitted = false;
