@@ -89,17 +89,82 @@ function checkServerReady() {
   });
 }
 
+
+// Packaged Electron apps launched from Finder get a minimal PATH, so a bare
+// spawn('node') throws ENOENT as an *async* 'error' event (try/catch cannot
+// catch it) and crashes the main process. Resolve a real node binary by
+// absolute path first (Homebrew /usr/local / nvm / volta / PATH dirs); as a
+// last resort run the Electron binary itself as Node via
+// ELECTRON_RUN_AS_NODE=1, which always exists. Every spawn gets an 'error'
+// listener so a failed launch degrades to a log line, never a crash dialog.
+function nodeLaunchCandidates() {
+  const home = os.homedir();
+  const fixed = [
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+    path.join(home, '.local', 'bin', 'node'),
+    path.join(home, '.volta', 'bin', 'node'),
+    '/opt/local/bin/node',
+  ];
+  try {
+    const nvmDir = path.join(home, '.nvm', 'versions', 'node');
+    const versions = fs.readdirSync(nvmDir).sort().reverse();
+    for (const v of versions) fixed.push(path.join(nvmDir, v, 'bin', 'node'));
+  } catch {}
+  for (const dir of String(process.env.PATH || '').split(':')) {
+    if (dir) fixed.push(path.join(dir, 'node'));
+  }
+  const seen = new Set();
+  const candidates = [];
+  for (const cmd of fixed) {
+    if (seen.has(cmd)) continue;
+    seen.add(cmd);
+    try { if (fs.existsSync(cmd)) candidates.push({ cmd, extraEnv: {} }); } catch {}
+  }
+  candidates.push({ cmd: process.execPath, extraEnv: { ELECTRON_RUN_AS_NODE: '1' } });
+  return candidates;
+}
+
+async function spawnNodeServer({ args, cwd, env, detached = false, logLabel }) {
+  for (const { cmd, extraEnv } of nodeLaunchCandidates()) {
+    const proc = await new Promise((resolve) => {
+      let child;
+      try {
+        child = spawn(cmd, args, { cwd, env: { ...env, ...extraEnv }, stdio: 'ignore', detached });
+      } catch (err) {
+        console.error(`[${logLabel}] spawn ${cmd} threw:`, err);
+        return resolve(null);
+      }
+      let settled = false;
+      child.once('error', (err) => {
+        // Persistent handler: an unhandled 'error' here is what crashed the
+        // main process with "spawn node ENOENT".
+        console.error(`[${logLabel}] spawn ${cmd} failed:`, err && err.message);
+        if (!settled) { settled = true; resolve(null); }
+      });
+      child.once('spawn', () => { if (!settled) { settled = true; resolve(child); } });
+    });
+    if (proc) {
+      if (detached) proc.unref();
+      return proc;
+    }
+  }
+  console.error(`[${logLabel}] could not start server with any node candidate`);
+  return null;
+}
+
 async function ensureBackendServer() {
   if (await checkServerReady()) return;
-  serverProc = spawn(
-    process.execPath.includes('Electron') ? 'node' : process.execPath,
-    [path.join(__dirname, 'server.mjs')],
-    {
-      cwd: __dirname,
-      env: { ...process.env, PORT: String(PORT) },
-      stdio: 'ignore',
-    }
-  );
+  serverProc = await spawnNodeServer({
+    args: [path.join(__dirname, 'server.mjs')],
+    cwd: __dirname,
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      PATH: `${path.join(os.homedir(), '.local', 'bin')}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}`,
+    },
+    logLabel: 'SS Render Canvas',
+  });
   for (let i = 0; i < 30; i++) {
     await sleep(200);
     if (await checkServerReady()) return;
