@@ -968,6 +968,7 @@ async function handleApi(req, res, parsedUrl) {
       projectsDir: PROJECTS_DIR,
       activeProjectId: cfg.activeProjectId,
       watching: Boolean(activeWatcher),
+      agentConnected: agentWatchClients.size > 0,
     });
   }
 
@@ -1657,6 +1658,17 @@ async function handleApi(req, res, parsedUrl) {
       await saveProject(projectId, state);
       broadcast('tasks_updated', { projectId, tasks: taskData.tasks });
       broadcast('canvas_updated', { projectId, reason: 'tasks_enqueued' });
+
+      // Poke SS AI STUDIO immediately if any Nano Banana task needs zero-click Antigravity execution
+      const hasPendingBanana = created.some((t) => t.engine !== 'doubao55' && !hasGeminiKey);
+      if (hasPendingBanana) {
+        fetch('http://127.0.0.1:43388/api/pipeline/trigger-banana', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectId }),
+          signal: AbortSignal.timeout(2500),
+        }).catch(() => {});
+      }
 
       // Run direct API tasks STRICTLY SEQUENTIALLY (1-by-1) so multi-image batches never trigger 503 concurrency spikes!
       if (directRunners.length > 0) {
