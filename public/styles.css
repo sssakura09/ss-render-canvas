@@ -437,7 +437,11 @@ body.doubao-floating-open .minimap-box {
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
+  contain: layout style;
   transition: border-color 0.15s, box-shadow 0.15s;
+}
+.viewport.is-navigating .node-card {
+  pointer-events: none;
 }
 .node-card:hover { border-color: var(--border-hover); }
 .node-card.selected {

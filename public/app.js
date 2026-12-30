@@ -350,26 +350,105 @@ function scheduleSave(opts = {}) {
   }, 260);
 }
 
-function applyViewport() {
+let cachedViewportRect = null;
+let lastAppliedScale = null;
+let viewportRafId = 0;
+let navIdleTimer = null;
+let minimapTimer = null;
+let lastMinimapAt = 0;
+let nodeDragRafId = 0;
+let pendingNodeDragDelta = null;
+
+function getViewportRect() {
+  if (!cachedViewportRect) {
+    cachedViewportRect = viewportEl.getBoundingClientRect();
+  }
+  return cachedViewportRect;
+}
+
+function invalidateViewportRect() {
+  cachedViewportRect = null;
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => invalidateViewportRect()).observe(viewportEl);
+}
+window.addEventListener('resize', invalidateViewportRect);
+
+function scheduleMinimap() {
+  const now = performance.now();
+  const wait = 90 - (now - lastMinimapAt);
+  if (wait <= 0) {
+    if (minimapTimer) {
+      clearTimeout(minimapTimer);
+      minimapTimer = null;
+    }
+    lastMinimapAt = now;
+    renderMinimap();
+  } else if (!minimapTimer) {
+    minimapTimer = setTimeout(() => {
+      minimapTimer = null;
+      lastMinimapAt = performance.now();
+      renderMinimap();
+    }, wait);
+  }
+}
+
+function syncBackgroundGrid() {
   const { x, y, scale } = state.viewport;
-  worldEl.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
-  zoomLabel.textContent = `${Math.round(scale * 100)}%`;
   viewportEl.style.backgroundPosition = `${x}px ${y}px`;
   viewportEl.style.backgroundSize = `${22 * scale}px ${22 * scale}px`;
-  // Adaptive edge stroke: fine & crisp when zoomed in, bold & high-contrast when zoomed out
-  const s = Math.max(0.15, scale || 1);
-  const targetScreenStroke = s < 1 ? Math.min(3.8, 1.75 + (1 - s) * 2.8) : Math.max(1.25, 1.75 / Math.pow(s, 0.35));
-  const worldStroke = Number((targetScreenStroke / s).toFixed(2));
-  const dashOn = Number(Math.max(5, 6 / s).toFixed(1));
-  const dashOff = Number(Math.max(4, 4.5 / s).toFixed(1));
-  edgesLayer.style.setProperty('--edge-w', `${worldStroke}px`);
-  edgesLayer.style.setProperty('--edge-dash', `${dashOn} ${dashOff}`);
-  edgesLayer.classList.toggle('is-zoomed-out', s < 0.72);
-  renderMinimap();
+}
+
+function markNavigating() {
+  viewportEl.classList.add('is-navigating');
+  if (navIdleTimer) clearTimeout(navIdleTimer);
+  navIdleTimer = setTimeout(() => {
+    navIdleTimer = null;
+    viewportEl.classList.remove('is-navigating');
+    syncBackgroundGrid();
+    renderMinimap();
+  }, 140);
+}
+
+function applyViewport({ fast = false } = {}) {
+  const { x, y, scale } = state.viewport;
+  worldEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+
+  if (scale !== lastAppliedScale) {
+    lastAppliedScale = scale;
+    zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+    // Adaptive edge stroke: fine & crisp when zoomed in, bold & high-contrast when zoomed out
+    const s = Math.max(0.15, scale || 1);
+    const targetScreenStroke = s < 1 ? Math.min(3.8, 1.75 + (1 - s) * 2.8) : Math.max(1.25, 1.75 / Math.pow(s, 0.35));
+    const worldStroke = Number((targetScreenStroke / s).toFixed(2));
+    const dashOn = Number(Math.max(5, 6 / s).toFixed(1));
+    const dashOff = Number(Math.max(4, 4.5 / s).toFixed(1));
+    edgesLayer.style.setProperty('--edge-w', `${worldStroke}px`);
+    edgesLayer.style.setProperty('--edge-dash', `${dashOn} ${dashOff}`);
+    edgesLayer.classList.toggle('is-zoomed-out', s < 0.72);
+    if (!fast) viewportEl.style.backgroundSize = `${22 * scale}px ${22 * scale}px`;
+  }
+
+  if (fast) {
+    markNavigating();
+    scheduleMinimap();
+  } else {
+    syncBackgroundGrid();
+    renderMinimap();
+  }
+}
+
+function scheduleApplyViewport() {
+  if (viewportRafId) return;
+  viewportRafId = requestAnimationFrame(() => {
+    viewportRafId = 0;
+    applyViewport({ fast: true });
+  });
 }
 
 function screenToWorld(clientX, clientY) {
-  const rect = viewportEl.getBoundingClientRect();
+  const rect = getViewportRect();
   return {
     x: (clientX - rect.left - state.viewport.x) / state.viewport.scale,
     y: (clientY - rect.top - state.viewport.y) / state.viewport.scale,
@@ -391,7 +470,7 @@ function renderMinimap() {
   minimapCtx.clearRect(0, 0, w, h);
 
   const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-  const rect = viewportEl.getBoundingClientRect();
+  const rect = getViewportRect();
   const viewMinX = -state.viewport.x / state.viewport.scale;
   const viewMinY = -state.viewport.y / state.viewport.scale;
   const viewW = rect.width / state.viewport.scale;
@@ -732,7 +811,12 @@ function renderNodes() {
         type: 'nodes',
         startX: e.clientX,
         startY: e.clientY,
-        origins: movingNodes.map((n) => ({ node: n, x: n.x, y: n.y })),
+        origins: movingNodes.map((n) => ({
+          node: n,
+          x: n.x,
+          y: n.y,
+          el: nodesLayer.querySelector(`[data-node-id="${n.id}"]`),
+        })),
       };
     });
 
@@ -2151,7 +2235,7 @@ function renderTasks() {
 }
 
 function focusNode(node) {
-  const rect = viewportEl.getBoundingClientRect();
+  const rect = getViewportRect();
   state.viewport.scale = 0.95;
   state.viewport.x = Math.round(rect.width / 2 - node.x - (node.width || 300) / 2);
   state.viewport.y = Math.round(rect.height / 2 - node.y - 150);
@@ -2217,7 +2301,7 @@ function fitView() {
     applyViewport();
     return;
   }
-  const rect = viewportEl.getBoundingClientRect();
+  const rect = getViewportRect();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const n of state.nodes) {
     minX = Math.min(minX, n.x);
@@ -2619,21 +2703,29 @@ function bindEvents() {
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragState.moved = true;
       state.viewport.x = dragState.origX + dx;
       state.viewport.y = dragState.origY + dy;
-      applyViewport();
+      scheduleApplyViewport();
     } else if (dragState.type === 'nodes') {
       const dx = (e.clientX - dragState.startX) / state.viewport.scale;
       const dy = (e.clientY - dragState.startY) / state.viewport.scale;
-      for (const item of dragState.origins) {
-        item.node.x = Math.round(item.x + dx);
-        item.node.y = Math.round(item.y + dy);
-        const el = nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
-        if (el) {
-          el.style.left = `${item.node.x}px`;
-          el.style.top = `${item.node.y}px`;
-        }
+      pendingNodeDragDelta = { dx, dy, origins: dragState.origins };
+      if (!nodeDragRafId) {
+        nodeDragRafId = requestAnimationFrame(() => {
+          nodeDragRafId = 0;
+          const job = pendingNodeDragDelta;
+          if (!job) return;
+          for (const item of job.origins) {
+            item.node.x = Math.round(item.x + job.dx);
+            item.node.y = Math.round(item.y + job.dy);
+            const nodeEl = item.el || nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
+            if (nodeEl) {
+              nodeEl.style.left = `${item.node.x}px`;
+              nodeEl.style.top = `${item.node.y}px`;
+            }
+          }
+          renderEdges();
+          scheduleMinimap();
+        });
       }
-      renderEdges();
-      renderMinimap();
     } else if (dragState.type === 'resize') {
       const dx = (e.clientX - dragState.startX) / state.viewport.scale;
       const dy = (e.clientY - dragState.startY) / state.viewport.scale;
@@ -2719,7 +2811,12 @@ function bindEvents() {
     }
     if (!dragState) return;
     if (dragState.type === 'pan') {
-      viewportEl.classList.remove('panning');
+      viewportEl.classList.remove('panning', 'is-navigating');
+      if (viewportRafId) {
+        cancelAnimationFrame(viewportRafId);
+        viewportRafId = 0;
+      }
+      applyViewport();
       setUnifiedPanVisual(false);
       if (dragState.moved) {
         scheduleSave();
@@ -2735,6 +2832,25 @@ function bindEvents() {
         }
       }
     } else if (dragState.type === 'nodes') {
+      if (nodeDragRafId) {
+        cancelAnimationFrame(nodeDragRafId);
+        nodeDragRafId = 0;
+      }
+      if (pendingNodeDragDelta) {
+        const job = pendingNodeDragDelta;
+        pendingNodeDragDelta = null;
+        for (const item of job.origins) {
+          item.node.x = Math.round(item.x + job.dx);
+          item.node.y = Math.round(item.y + job.dy);
+          const nodeEl = item.el || nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
+          if (nodeEl) {
+            nodeEl.style.left = `${item.node.x}px`;
+            nodeEl.style.top = `${item.node.y}px`;
+          }
+        }
+      }
+      renderEdges();
+      renderMinimap();
       scheduleSave();
     } else if (dragState.type === 'resize') {
       dragState.card?.classList.remove('resizing');
@@ -2757,7 +2873,7 @@ function bindEvents() {
       if (e.target.closest('#doubaoPanel, .modal, .drawer')) return;
       if (e.shiftKey && !e.ctrlKey && e.target.closest('textarea')) return;
       e.preventDefault();
-      const rect = viewportEl.getBoundingClientRect();
+      const rect = getViewportRect();
       const cx = e.clientX - rect.left;
       const cy = e.clientY - rect.top;
       const isPinch = Boolean(e.ctrlKey);
@@ -2772,7 +2888,7 @@ function bindEvents() {
       state.viewport.scale = next;
       state.viewport.x = cx - wx * next;
       state.viewport.y = cy - wy * next;
-      applyViewport();
+      scheduleApplyViewport();
       scheduleSave();
     },
     { passive: false, capture: true }
@@ -2786,10 +2902,10 @@ function bindEvents() {
     const my = e.clientY - rect.top;
     const wx = minimapBounds.minX + (mx - minimapBounds.offX) / minimapBounds.scale;
     const wy = minimapBounds.minY + (my - minimapBounds.offY) / minimapBounds.scale;
-    const vrect = viewportEl.getBoundingClientRect();
+    const vrect = getViewportRect();
     state.viewport.x = Math.round(vrect.width / 2 - wx * state.viewport.scale);
     state.viewport.y = Math.round(vrect.height / 2 - wy * state.viewport.scale);
-    applyViewport();
+    scheduleApplyViewport();
   };
   let mmDrag = false;
   minimapCanvas.addEventListener('pointerdown', (e) => {
@@ -3195,7 +3311,7 @@ function setUnifiedPanVisual(isPanning) {
 }
 
 function zoomCenter(factor) {
-  const rect = viewportEl.getBoundingClientRect();
+  const rect = getViewportRect();
   const cx = rect.width / 2;
   const cy = rect.height / 2;
   const prev = state.viewport.scale;
