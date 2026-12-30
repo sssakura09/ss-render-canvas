@@ -1722,9 +1722,33 @@ async function handleNodeAction(node, action) {
   } else if (action === 'open-api-settings') {
     document.getElementById('btnSettings').click();
   } else if (action === 'download') {
+    if (window.renderCanvasDesktop?.saveImageAs) {
+      const res = await window.renderCanvasDesktop.saveImageAs({
+        imagePath: node.imagePath || '',
+        imageUrl: node.imageUrl || '',
+        cloudUrl: node.cloudUrl || '',
+        title: node.title || 'render',
+      });
+      if (res?.ok) {
+        toast(`已保存到本地：${res.filename}`, 'success');
+      } else if (!res?.canceled) {
+        toast(`保存失败：${res?.error || '无法读取原图'}`, 'warn');
+      }
+      return;
+    }
+    const extMatch = [node.imagePath, node.imageUrl, node.cloudUrl]
+      .filter(Boolean)
+      .map((s) => String(s).split(/[?#]/)[0].match(/\.(jpe?g|webp|png)$/i)?.[0]?.toLowerCase())
+      .find(Boolean);
+    const ext = extMatch || '.png';
+    const rawUrl = node.imageUrl || node.cloudUrl || '';
+    const dlUrl = /^https?:\/\//i.test(rawUrl) && !rawUrl.startsWith(location.origin)
+      ? `/api/proxy-image?url=${encodeURIComponent(rawUrl)}`
+      : rawUrl;
+    const baseName = (node.title || 'render').replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '') || 'render';
     const a = document.createElement('a');
-    a.href = node.imageUrl;
-    a.download = `${(node.title || 'render').replace(/\s+/g, '_')}.png`;
+    a.href = dlUrl;
+    a.download = baseName.toLowerCase().endsWith(ext) ? baseName : `${baseName}${ext}`;
     a.click();
   }
 }
@@ -1745,7 +1769,23 @@ function buildDoubaoUploadPrompt(modelCount, refCount, totalUploaded, assembled)
   return assembled;
 }
 
+const hubSubmitGuard = new Map();
+
 async function runPromptHub(hubNode) {
+  const now = Date.now();
+  const lastAt = hubSubmitGuard.get(hubNode.id) || 0;
+  if (now - lastAt < 2000) return;
+  hubSubmitGuard.set(hubNode.id, now);
+  try {
+    return await _runPromptHubInner(hubNode);
+  } finally {
+    setTimeout(() => {
+      if (hubSubmitGuard.get(hubNode.id) === now) hubSubmitGuard.delete(hubNode.id);
+    }, 2000);
+  }
+}
+
+async function _runPromptHubInner(hubNode) {
   const { modelNodes, refNodes } = getHubConnections(hubNode);
   const readyModels = modelNodes.map((m) => m.node).filter((n) => Boolean(n.imageUrl));
   const readyRefs = (refNodes || []).map((r) => r.node).filter((n) => Boolean(n.imageUrl));
@@ -3560,8 +3600,10 @@ async function autoResumePendingDoubaoTasks() {
     .reverse() // oldest first
     .filter((t) => {
       if (t.engine !== 'doubao55') return false;
-      if (t.status !== 'pending' && t.status !== 'running') return false;
-      const ts = Date.parse(t.startedAt || t.createdAt || '') || 0;
+      // NEVER auto-resubmit tasks that were already sent to Doubao (status === 'running' or startedAt set)!
+      // Re-opening the canvas modal / reloading must only wait for auto-sync, never send a duplicate batch.
+      if (t.status !== 'pending' || t.startedAt) return false;
+      const ts = Date.parse(t.createdAt || '') || 0;
       if (ts && Date.now() - ts >= 10 * 60 * 1000) return false;
       const card = state.nodes.find((n) => n.id === t.resultNodeId);
       return Boolean(card && !card.imageUrl);

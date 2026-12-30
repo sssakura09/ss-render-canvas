@@ -23,6 +23,7 @@ let doubaoBatchCancelled = false;
 let doubaoActiveTaskIds = [];
 let doubaoActiveTaskId = null;
 let doubaoActiveTaskResolved = false;
+const recentlySubmittedDoubaoTaskIds = new Set();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -888,6 +889,18 @@ async function waitUntilDoubaoIdle(wc, maxWaitMs = 90000) {
   return false;
 }
 
+async function countUserMessages(wc) {
+  return wc
+    .executeJavaScript(`
+      (() => {
+        return document.querySelectorAll(
+          '[data-testid*="send_message"], [data-testid*="user_message"], [class*="send-message"], [class*="user-message"]'
+        ).length;
+      })();
+    `)
+    .catch(() => 0);
+}
+
 async function waitForSendReadyAndSubmit(wc, imageCount = 1) {
   // Never attempt to click Send while Doubao is still actively generating a previous reply (Stop button visible!)
   await waitUntilDoubaoIdle(wc, 60000);
@@ -901,32 +914,53 @@ async function waitForSendReadyAndSubmit(wc, imageCount = 1) {
     if (!busy && i >= minChecks) break;
   }
 
+  const beforeUserCount = await countUserMessages(wc);
+  const confirmSubmitted = async () => {
+    for (let j = 0; j < 8; j++) {
+      await sleep(500);
+      const [remainingLen, curUserCount, generating] = await Promise.all([
+        getComposerTextLength(wc),
+        countUserMessages(wc),
+        isDoubaoActivelyGenerating(wc),
+      ]);
+      if (remainingLen < 25 || curUserCount > beforeUserCount || generating) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   let submitted = false;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     const clickRes = await clickGenerateButton(wc).catch(() => ({ clicked: false }));
     if (clickRes?.clicked) {
-      await sleep(900);
-      const remainingLen = await getComposerTextLength(wc);
-      if (remainingLen < 25) {
+      if (await confirmSubmitted()) {
         submitted = true;
         break;
       }
     }
-    await sleep(600);
+    await sleep(400);
   }
 
-  // Fallback: press Enter inside the focused composer
+  // Fallback: press Enter ONLY if composer is still full, no new user message appeared, and not generating
   if (!submitted) {
-    try {
-      await focusComposerInWebview(wc);
-      await sleep(120);
-      wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
-      wc.sendInputEvent({ type: 'char', keyCode: 'Return' });
-      wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
-      await sleep(900);
-      const remainingLen = await getComposerTextLength(wc);
-      if (remainingLen < 25) submitted = true;
-    } catch {}
+    const [remainingLen, curUserCount, generating] = await Promise.all([
+      getComposerTextLength(wc),
+      countUserMessages(wc),
+      isDoubaoActivelyGenerating(wc),
+    ]);
+    if (remainingLen >= 25 && curUserCount === beforeUserCount && !generating) {
+      try {
+        await focusComposerInWebview(wc);
+        await sleep(120);
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+        wc.sendInputEvent({ type: 'char', keyCode: 'Return' });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+        submitted = await confirmSubmitted();
+      } catch {}
+    } else if (curUserCount > beforeUserCount || generating || remainingLen < 25) {
+      submitted = true;
+    }
   }
 
   return submitted;
@@ -1069,19 +1103,36 @@ async function isDoubaoActivelyGenerating(wc) {
   return wc
     .executeJavaScript(`
       (() => {
-        const stopBtn = Array.from(document.querySelectorAll('button, [role="button"]')).find((el) => {
+        const isVis = (el) => {
           const r = el.getBoundingClientRect();
           const st = getComputedStyle(el);
-          if (r.width < 12 || r.height < 12 || st.visibility === 'hidden' || st.display === 'none') return false;
-          const label = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-testid') || '')).toLowerCase();
+          return r.width >= 12 && r.height >= 12 && st.visibility !== 'hidden' && st.display !== 'none';
+        };
+        const stopBtn = Array.from(document.querySelectorAll('button, [role="button"]')).find((el) => {
+          if (!isVis(el)) return false;
+          const label = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-testid') || '') + ' ' + (el.className || '')).toLowerCase();
           return /停止|stop|abort|cancel_generate/.test(label);
         });
         if (stopBtn) return true;
-        const receives = document.querySelectorAll('[data-testid*="receive_message"], [data-testid*="bot_message"]');
+        // Also inspect composer container specifically for SVG stop icons
+        const composerStop = Array.from(document.querySelectorAll('[data-testid*="stop"], [class*="stop-btn"], [class*="stop_btn"], [class*="composer"] [class*="stop"]')).find(isVis);
+        if (composerStop) return true;
+        const receives = document.querySelectorAll('[data-testid*="receive_message"], [data-testid*="bot_message"], [class*="receive-message"]');
         if (receives.length > 0) {
           const last = receives[receives.length - 1];
           const txt = last.innerText || '';
           if (/(正在生成|图片生成中|努力生成中|绘制中|思考中)/.test(txt) && !/已生成/.test(txt)) return true;
+          const imgs = Array.from(last.querySelectorAll('img'));
+          for (const img of imgs) {
+            if (!img.complete) return true;
+            const st = getComputedStyle(img);
+            if (st.filter && st.filter.includes('blur')) return true;
+            if (Number(st.opacity || 1) < 0.85) return true;
+          }
+          const spinners = Array.from(last.querySelectorAll('[class*="loading"], [class*="spinner"], [class*="skeleton"], [class*="generating"]'));
+          for (const sp of spinners) {
+            if (isVis(sp)) return true;
+          }
         }
         return false;
       })();
@@ -1295,7 +1346,7 @@ async function processDoubaoBatchQueue() {
           idleStreak++;
         }
 
-        // Only move to Phase 2 when Doubao is genuinely IDLE (never cut off while still actively generating!)
+        // Only move to Phase 2 when Doubao is genuinely IDLE for >=38s (never interrupt a 3+ image reply!)
         const elapsedSinceStart = Date.now() - phase1Start;
         const idleMs = Date.now() - lastActivityAt;
         if (
@@ -1303,16 +1354,18 @@ async function processDoubaoBatchQueue() {
           entriesByTaskId.size > 0 &&
           autoSubmit &&
           !streaming &&
-          ((syncedCount > 0 && idleStreak >= 10 && idleMs >= 14000) || (syncedCount === 0 && elapsedSinceStart >= 95000 && idleStreak >= 12))
+          ((syncedCount > 0 && idleStreak >= 28 && idleMs >= 38000) || (syncedCount === 0 && elapsedSinceStart >= 95000 && idleStreak >= 18))
         ) {
-          break;
+          // One last drain before deciding whether any card truly needs a follow-up!
+          await collectFreshImages();
+          if (remainingTaskIds.length > 0) break;
         }
         await sleep(1300);
       }
 
-      // === PHASE 2: Automatic 1-by-1 completion for any remaining unfilled cards (with up to 2 passes!) ===
+      // === PHASE 2: Automatic 1-by-1 completion for any remaining unfilled cards (strictly 1 pass!) ===
       if (remainingTaskIds.length > 0 && entriesByTaskId.size > 0 && autoSubmit && !doubaoBatchCancelled) {
-        for (let pass = 0; pass < 2 && remainingTaskIds.length > 0 && !doubaoBatchCancelled; pass++) {
+        for (let pass = 0; pass < 1 && remainingTaskIds.length > 0 && !doubaoBatchCancelled; pass++) {
           const passTaskIds = [...remainingTaskIds];
           for (const tid of passTaskIds) {
             if (doubaoBatchCancelled || !doubaoWebContents || doubaoWebContents.isDestroyed()) break;
@@ -1320,6 +1373,7 @@ async function processDoubaoBatchQueue() {
 
             // Always wait until Doubao is 100% idle & drain any late-arriving image from the previous turn FIRST!
             await waitUntilDoubaoIdle(doubaoWebContents, 90000);
+            await sleep(3000);
             await collectFreshImages();
             if (!remainingTaskIds.includes(tid)) continue;
 
@@ -1430,13 +1484,22 @@ ipcMain.handle('push-doubao-batch', async (_e, payload) => {
     const items = Array.isArray(payload?.items) ? payload.items : [];
     if (!items.length) return { ok: false, error: '没有待推送的豆包任务' };
 
-    // Deduplicate against currently running or queued taskIds so re-opening canvas never interrupts/double-queues!
-    const existingIds = new Set(doubaoActiveTaskIds || []);
+    // Deduplicate against currently running, queued, AND previously submitted taskIds so the same task can NEVER run twice!
+    const existingIds = new Set([...(doubaoActiveTaskIds || []), ...recentlySubmittedDoubaoTaskIds]);
     for (const qItem of doubaoBatchQueue) {
       if (Array.isArray(qItem.taskIds)) qItem.taskIds.forEach((id) => existingIds.add(id));
       if (Array.isArray(qItem.taskEntries)) qItem.taskEntries.forEach((e) => e?.taskId && existingIds.add(e.taskId));
       if (qItem.taskId) existingIds.add(qItem.taskId);
     }
+
+    const rememberSubmittedId = (id) => {
+      if (!id) return;
+      recentlySubmittedDoubaoTaskIds.add(id);
+      if (recentlySubmittedDoubaoTaskIds.size > 500) {
+        const oldest = recentlySubmittedDoubaoTaskIds.values().next().value;
+        if (oldest) recentlySubmittedDoubaoTaskIds.delete(oldest);
+      }
+    };
 
     const freshItems = [];
     for (const item of items) {
@@ -1457,10 +1520,16 @@ ipcMain.handle('push-doubao-batch', async (_e, payload) => {
               ? item.taskEntries.filter((e) => filteredIds.includes(e?.taskId))
               : undefined,
           });
-          filteredIds.forEach((id) => existingIds.add(id));
+          filteredIds.forEach((id) => {
+            existingIds.add(id);
+            rememberSubmittedId(id);
+          });
         } else {
           freshItems.push(item);
-          ids.forEach((id) => existingIds.add(id));
+          ids.forEach((id) => {
+            existingIds.add(id);
+            rememberSubmittedId(id);
+          });
         }
       }
     }
