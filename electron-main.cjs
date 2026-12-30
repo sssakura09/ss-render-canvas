@@ -1297,21 +1297,47 @@ ipcMain.handle('set-ingest-context', (_e, ctx) => {
   return { ok: true };
 });
 
-app.whenReady().then(async () => {
-  await ensureBackendServer();
-  setupDoubaoPartition();
-  createWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
-});
-
-app.on('window-all-closed', () => {
-  if (serverProc) {
-    try {
-      serverProc.kill();
-    } catch {}
+function setDoubaoWebContents(wc) {
+  if (doubaoPollTimer) {
+    clearInterval(doubaoPollTimer);
+    doubaoPollTimer = null;
   }
-  if (process.platform !== 'darwin') app.quit();
-});
+  doubaoWebContents = wc || null;
+  if (!wc) return;
+  startDoubaoAutoSyncWatcher(wc);
+  wc.on('destroyed', () => {
+    if (doubaoWebContents === wc) doubaoWebContents = null;
+    if (doubaoPollTimer) {
+      clearInterval(doubaoPollTimer);
+      doubaoPollTimer = null;
+    }
+  });
+}
+
+if (require.main === module) {
+  app.whenReady().then(async () => {
+    await ensureBackendServer();
+    setupDoubaoPartition();
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (serverProc) {
+      try {
+        serverProc.kill();
+      } catch {}
+    }
+    if (process.platform !== 'darwin') app.quit();
+  });
+}
+
+module.exports = {
+  setupDoubaoPartition,
+  setDoubaoWebContents,
+  getDoubaoWebContents: () => doubaoWebContents,
+  ensureBackendServer,
+};

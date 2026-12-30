@@ -119,6 +119,9 @@ html, body {
 body.is-desktop .island-tl {
   left: 82px; /* clean spacing from macOS traffic lights */
 }
+body.is-embedded.is-desktop .island-tl {
+  left: 16px; /* inside SS AI STUDIO iframe there are no inner traffic lights */
+}
 .island-tl button, .island-tl select { -webkit-app-region: no-drag; }
 
 .island-tr {

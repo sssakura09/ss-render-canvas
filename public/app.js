@@ -2,6 +2,7 @@ import { RedBoxAnnotator } from './annotator.js';
 import { CompareViewer } from './compare.js';
 
 const IS_DESKTOP = Boolean(window.renderCanvasDesktop?.isDesktop);
+const IS_DOCKED_DOUBAO = Boolean(window.renderCanvasDesktop?.isDockedDoubao);
 if (IS_DESKTOP) document.body.classList.add('is-desktop');
 
 // Restore minimalist dark/light theme preference
@@ -2038,12 +2039,39 @@ function createWorkflowTemplate() {
   fitView();
 }
 
+function syncDockedDoubaoBounds(forceVisible = null) {
+  if (!IS_DOCKED_DOUBAO || window.parent === window) return;
+  const modalBlocking = Boolean(
+    document.querySelector('.modal:not(.hidden), .lightbox:not(.hidden), #deliverArchModal:not(.hidden), #nodeContextMenu:not(.hidden)')
+  );
+  const visible =
+    forceVisible !== null
+      ? Boolean(forceVisible)
+      : !modalBlocking &&
+        state.doubaoPanelOpen &&
+        !doubaoPanel.classList.contains('hidden') &&
+        !doubaoPanel.classList.contains('is-stealth');
+  const r = doubaoWebviewWrap.getBoundingClientRect();
+  window.parent.postMessage(
+    {
+      type: 'rc-doubao-rect',
+      visible,
+      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+      url: state.doubaoCurrentUrl,
+    },
+    '*'
+  );
+}
+
 function setDoubaoPanelWidth(w) {
   const clamped = Math.round(Math.min(540, Math.max(276, Number(w) || 320)));
   document.documentElement.style.setProperty('--doubao-w', `${clamped}px`);
   doubaoPanel.style.width = `${clamped}px`;
   localStorage.setItem('rc_doubao_width', String(clamped));
-  requestAnimationFrame(renderMinimap);
+  requestAnimationFrame(() => {
+    renderMinimap();
+    syncDockedDoubaoBounds();
+  });
 }
 
 // Restore saved Doubao compact width on boot
@@ -2058,7 +2086,18 @@ function openDoubaoPanel(url = null, label = null, opts = {}) {
   if (url) state.doubaoCurrentUrl = url;
   if (label) state.doubaoCurrentLabel = label;
 
-  if (IS_DESKTOP) {
+  if (IS_DESKTOP && IS_DOCKED_DOUBAO) {
+    if (!webviewMounted) {
+      doubaoWebviewWrap.innerHTML = `
+        <div class="browser-fallback-box" style="opacity:.72">
+          <strong>豆包 5.5 桌面面板已接管</strong>
+          <p>正在加载豆包网页，若未登录请直接在此面板登录账号</p>
+        </div>
+      `;
+      webviewMounted = true;
+    }
+    if (url) window.renderCanvasDesktop.navigateDoubao?.(url);
+  } else if (IS_DESKTOP) {
     if (!webviewMounted) {
       doubaoWebviewWrap.innerHTML = `<webview id="doubaoWebview" src="${state.doubaoCurrentUrl}" partition="persist:doubao" allowpopups></webview>`;
       webviewMounted = true;
@@ -2102,13 +2141,17 @@ function openDoubaoPanel(url = null, label = null, opts = {}) {
   }
 
   syncActiveTarget();
-  requestAnimationFrame(renderMinimap);
+  requestAnimationFrame(() => {
+    renderMinimap();
+    syncDockedDoubaoBounds(!stealth);
+  });
 }
 
 function closeDoubaoPanel(silent = false) {
   if (IS_DESKTOP && webviewMounted) {
     // Keep Doubao alive off-screen in stealth background mode so auto-upload & auto-sync never break!
     openDoubaoPanel(null, null, { stealth: true });
+    syncDockedDoubaoBounds(false);
     if (!silent) toast('豆包已转入后台静默运行，点右上角「豆包 5.5」可随时呼出小窗', 'info');
     return;
   }
@@ -2117,6 +2160,7 @@ function closeDoubaoPanel(silent = false) {
   document.body.classList.remove('doubao-floating-open');
   doubaoDockBtn.classList.remove('active', 'is-stealth-running');
   state.doubaoPanelOpen = false;
+  syncDockedDoubaoBounds(false);
   requestAnimationFrame(renderMinimap);
 }
 
@@ -2988,9 +3032,38 @@ function bindEvents() {
     setDoubaoPanelWidth(curW > 360 ? 300 : 430);
   });
   document.getElementById('btnDpReload')?.addEventListener('click', () => {
+    if (IS_DOCKED_DOUBAO) {
+      window.renderCanvasDesktop.reloadDoubao?.();
+      return;
+    }
     const wv = document.getElementById('doubaoWebview');
     if (wv) wv.reload();
   });
+
+  if (IS_DOCKED_DOUBAO) {
+    let dockedSyncRaf = 0;
+    const scheduleDockedSync = () => {
+      if (dockedSyncRaf) return;
+      dockedSyncRaf = requestAnimationFrame(() => {
+        dockedSyncRaf = 0;
+        syncDockedDoubaoBounds();
+      });
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(scheduleDockedSync).observe(doubaoWebviewWrap);
+    }
+    window.addEventListener('resize', scheduleDockedSync);
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'studio-request-doubao-rect') scheduleDockedSync();
+    });
+    const overlayObserver = new MutationObserver(scheduleDockedSync);
+    overlayObserver.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    setTimeout(scheduleDockedSync, 200);
+  }
 
   const resolveActiveHub = () => {
     if (state.selectedIds.size === 1) {
