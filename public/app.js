@@ -82,6 +82,8 @@ let wireState = null;
 let replaceTargetNodeId = null;
 let webviewMounted = false;
 let minimapBounds = null;
+const nodeMetricsCache = new Map();
+if (window.self !== window.top) document.body.classList.add('is-embedded');
 const revealingNodeIds = new Set(); // tracks nodes that should play blur-to-sharp reveal animation
 
 // Canvas Undo / Redo History Stack (tracks nodes & edges across deletions, wires, moves, prompt edits, pastes!)
@@ -652,8 +654,24 @@ function getRefShortSummary(refNode) {
   return `${on.join('+') || '基础'} ${c.strength ?? 70}%${offMat}`;
 }
 
+function refreshNodeMetricsCache() {
+  nodeMetricsCache.clear();
+  nodesLayer.querySelectorAll('.node-card').forEach((cardEl) => {
+    const id = cardEl.dataset.nodeId;
+    if (!id) return;
+    const modelPortEl = cardEl.querySelector('.port-in-model');
+    const refPortEl = cardEl.querySelector('.port-in-ref');
+    nodeMetricsCache.set(id, {
+      w: cardEl.offsetWidth,
+      h: cardEl.offsetHeight,
+      modelPortY: modelPortEl ? modelPortEl.offsetTop + modelPortEl.offsetHeight / 2 : 75,
+      refPortY: refPortEl ? refPortEl.offsetTop + refPortEl.offsetHeight / 2 : 125,
+    });
+  });
+}
+
 // Render Bezier Edges
-function renderEdges() {
+function renderEdges({ useCache = false } = {}) {
   const nodeMap = new Map(state.nodes.map((n) => [n.id, n]));
   const parts = [];
 
@@ -662,26 +680,55 @@ function renderEdges() {
     const to = nodeMap.get(edge.to);
     if (!from || !to) continue;
 
-    const fromEl = nodesLayer.querySelector(`[data-node-id="${from.id}"]`);
-    const toEl = nodesLayer.querySelector(`[data-node-id="${to.id}"]`);
-    const fw = fromEl ? fromEl.offsetWidth : from.width || 296;
-    const fh = fromEl ? fromEl.offsetHeight : 280;
-    const th = toEl ? toEl.offsetHeight : 280;
+    let fw;
+    let fh;
+    let th;
+    let modelPortY;
+    let refPortY;
+    if (useCache) {
+      const fm = nodeMetricsCache.get(from.id);
+      const tm = nodeMetricsCache.get(to.id);
+      fw = fm ? fm.w : from.width || 296;
+      fh = fm ? fm.h : 280;
+      th = tm ? tm.h : 280;
+      modelPortY = tm ? tm.modelPortY : 75;
+      refPortY = tm ? tm.refPortY : 125;
+    } else {
+      const fromEl = nodesLayer.querySelector(`[data-node-id="${from.id}"]`);
+      const toEl = nodesLayer.querySelector(`[data-node-id="${to.id}"]`);
+      fw = fromEl ? fromEl.offsetWidth : from.width || 296;
+      fh = fromEl ? fromEl.offsetHeight : 280;
+      th = toEl ? toEl.offsetHeight : 280;
+      const fModelPort = fromEl?.querySelector('.port-in-model');
+      const fRefPort = fromEl?.querySelector('.port-in-ref');
+      if (fromEl) {
+        nodeMetricsCache.set(from.id, {
+          w: fw,
+          h: fh,
+          modelPortY: fModelPort ? fModelPort.offsetTop + fModelPort.offsetHeight / 2 : 75,
+          refPortY: fRefPort ? fRefPort.offsetTop + fRefPort.offsetHeight / 2 : 125,
+        });
+      }
+      const refPortEl = toEl?.querySelector('.port-in-ref');
+      const modelPortEl = toEl?.querySelector('.port-in-model');
+      modelPortY = modelPortEl ? modelPortEl.offsetTop + modelPortEl.offsetHeight / 2 : 75;
+      refPortY = refPortEl ? refPortEl.offsetTop + refPortEl.offsetHeight / 2 : 125;
+      if (toEl) {
+        nodeMetricsCache.set(to.id, {
+          w: toEl.offsetWidth,
+          h: th,
+          modelPortY,
+          refPortY,
+        });
+      }
+    }
 
     const x1 = from.x + fw;
     const y1 = from.y + fh * 0.5;
     const x2 = to.x;
     let y2 = to.y + th * 0.5;
     if (to.kind === 'prompt_hub') {
-      const refPortEl = toEl?.querySelector('.port-in-ref');
-      const modelPortEl = toEl?.querySelector('.port-in-model');
-      if (edge.edgeType === 'reference' && refPortEl) {
-        y2 = to.y + refPortEl.offsetTop + refPortEl.offsetHeight / 2;
-      } else if (modelPortEl) {
-        y2 = to.y + modelPortEl.offsetTop + modelPortEl.offsetHeight / 2;
-      } else {
-        y2 = edge.edgeType === 'reference' ? to.y + 125 : to.y + 75;
-      }
+      y2 = edge.edgeType === 'reference' ? to.y + refPortY : to.y + modelPortY;
     }
 
     const dx = Math.max(68, Math.abs(x2 - x1) * 0.48);
@@ -714,10 +761,13 @@ function renderEdges() {
 
   if (wireState) {
     const from = nodeMap.get(wireState.fromId);
-    const fromEl = from ? nodesLayer.querySelector(`[data-node-id="${from.id}"]`) : null;
     if (from) {
-      const x1 = from.x + (fromEl ? fromEl.offsetWidth : from.width || 296);
-      const y1 = from.y + (fromEl ? fromEl.offsetHeight * 0.5 : 140);
+      const fm = useCache ? nodeMetricsCache.get(from.id) : null;
+      const fromEl = useCache ? null : nodesLayer.querySelector(`[data-node-id="${from.id}"]`);
+      const fw = fm ? fm.w : (fromEl ? fromEl.offsetWidth : from.width || 296);
+      const fh = fm ? fm.h : (fromEl ? fromEl.offsetHeight : 280);
+      const x1 = from.x + fw;
+      const y1 = from.y + fh * 0.5;
       const x2 = wireState.curX;
       const y2 = wireState.curY;
       const dx = Math.max(60, Math.abs(x2 - x1) * 0.5);
@@ -807,6 +857,7 @@ function renderNodes() {
       updateSelectionUI();
 
       const movingNodes = state.nodes.filter((n) => state.selectedIds.has(n.id));
+      refreshNodeMetricsCache();
       dragState = {
         type: 'nodes',
         startX: e.clientX,
@@ -824,7 +875,8 @@ function renderNodes() {
   }
 
   requestAnimationFrame(() => {
-    renderEdges();
+    refreshNodeMetricsCache();
+    renderEdges({ useCache: true });
     renderMinimap();
   });
   updateSelectionUI();
@@ -1299,6 +1351,7 @@ function renderPromptHubCard(card, node) {
       const pickedEdge = matchingEdges[matchingEdges.length - 1];
       state.edges = state.edges.filter((ed) => ed.id !== pickedEdge.id);
       const pt = screenToWorld(e.clientX, e.clientY);
+      refreshNodeMetricsCache();
       wireState = {
         fromId: pickedEdge.from,
         fromPortType: pickedEdge.edgeType,
@@ -1306,7 +1359,7 @@ function renderPromptHubCard(card, node) {
         curX: pt.x,
         curY: pt.y,
       };
-      renderEdges();
+      renderEdges({ useCache: true });
     });
 
     portEl.addEventListener('pointerup', (e) => {
@@ -1407,6 +1460,7 @@ function bindCommonCardEvents(card, node) {
     portEl.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       const pt = screenToWorld(e.clientX, e.clientY);
+      refreshNodeMetricsCache();
       wireState = { fromId: node.id, fromPortType: portEl.dataset.portOut, curX: pt.x, curY: pt.y };
     });
   });
@@ -2693,7 +2747,7 @@ function bindEvents() {
       const pt = screenToWorld(e.clientX, e.clientY);
       wireState.curX = pt.x;
       wireState.curY = pt.y;
-      renderEdges();
+      renderEdges({ useCache: true });
       return;
     }
     if (!dragState) return;
@@ -2705,6 +2759,7 @@ function bindEvents() {
       state.viewport.y = dragState.origY + dy;
       scheduleApplyViewport();
     } else if (dragState.type === 'nodes') {
+      viewportEl.classList.add('is-navigating');
       const dx = (e.clientX - dragState.startX) / state.viewport.scale;
       const dy = (e.clientY - dragState.startY) / state.viewport.scale;
       pendingNodeDragDelta = { dx, dy, origins: dragState.origins };
@@ -2713,16 +2768,17 @@ function bindEvents() {
           nodeDragRafId = 0;
           const job = pendingNodeDragDelta;
           if (!job) return;
+          const rdx = Math.round(job.dx);
+          const rdy = Math.round(job.dy);
           for (const item of job.origins) {
             item.node.x = Math.round(item.x + job.dx);
             item.node.y = Math.round(item.y + job.dy);
             const nodeEl = item.el || nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
             if (nodeEl) {
-              nodeEl.style.left = `${item.node.x}px`;
-              nodeEl.style.top = `${item.node.y}px`;
+              nodeEl.style.transform = `translate3d(${rdx}px, ${rdy}px, 0)`;
             }
           }
-          renderEdges();
+          renderEdges({ useCache: true });
           scheduleMinimap();
         });
       }
@@ -2836,26 +2892,28 @@ function bindEvents() {
         cancelAnimationFrame(nodeDragRafId);
         nodeDragRafId = 0;
       }
-      if (pendingNodeDragDelta) {
-        const job = pendingNodeDragDelta;
-        pendingNodeDragDelta = null;
-        for (const item of job.origins) {
-          item.node.x = Math.round(item.x + job.dx);
-          item.node.y = Math.round(item.y + job.dy);
-          const nodeEl = item.el || nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
-          if (nodeEl) {
-            nodeEl.style.left = `${item.node.x}px`;
-            nodeEl.style.top = `${item.node.y}px`;
-          }
+      const dx = (e.clientX - dragState.startX) / state.viewport.scale;
+      const dy = (e.clientY - dragState.startY) / state.viewport.scale;
+      pendingNodeDragDelta = null;
+      for (const item of dragState.origins) {
+        item.node.x = Math.round(item.x + dx);
+        item.node.y = Math.round(item.y + dy);
+        const nodeEl = item.el || nodesLayer.querySelector(`[data-node-id="${item.node.id}"]`);
+        if (nodeEl) {
+          nodeEl.style.transform = '';
+          nodeEl.style.left = `${item.node.x}px`;
+          nodeEl.style.top = `${item.node.y}px`;
         }
       }
-      renderEdges();
+      viewportEl.classList.remove('is-navigating');
+      renderEdges({ useCache: true });
       renderMinimap();
       scheduleSave();
     } else if (dragState.type === 'resize') {
       dragState.card?.classList.remove('resizing');
       dragState.pill?.remove();
-      renderEdges();
+      refreshNodeMetricsCache();
+      renderEdges({ useCache: true });
       renderMinimap();
       scheduleSave();
     } else if (dragState.type === 'marquee') {
