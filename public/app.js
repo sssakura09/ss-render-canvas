@@ -3851,7 +3851,21 @@ async function openDeliverArchModal(node) {
     if (p.id === preferredId) opt.selected = true;
     deliverProjectSelect.appendChild(opt);
   }
-  populateDeliverRooms(deliverProjectSelect.value, node.deliveredTo?.roomKey || '');
+  // preselect the node's known room: deliveredTo first, else match title/prompt
+  // against the project's real rooms (e.g. title "1F 餐厅 全景点位2" -> 1F::餐厅)
+  let preselectKey = node.deliveredTo?.roomKey || '';
+  if (!preselectKey) {
+    const proj = cachedArchProjects.find((p) => p.id === deliverProjectSelect.value);
+    const hay = `${node.title || ''} ${node.prompt || ''} ${node.deliveredTo?.floor || ''} ${node.deliveredTo?.roomName || ''}`;
+    const floorM = hay.match(/([0-9]f|b1)/i);
+    const allRooms = (proj?.floors || []).flatMap((fl) => fl.rooms || []);
+    const hit = allRooms
+      .filter((r) => hay.includes(r.name))
+      .sort((a, b) => (floorM && b.floor === floorM[1].toUpperCase() ? 1 : 0) - (floorM && a.floor === floorM[1].toUpperCase() ? 1 : 0)
+        || b.name.length - a.name.length)[0];
+    if (hit) preselectKey = hit.key;
+  }
+  populateDeliverRooms(deliverProjectSelect.value, preselectKey);
   deliverArchModal.classList.remove('hidden');
 }
 
