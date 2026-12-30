@@ -1702,7 +1702,7 @@ async function handleNodeAction(node, action) {
       const wasUnmounted = !webviewMounted;
       const preferStealth = localStorage.getItem('rc_doubao_stealth') === '1';
       openDoubaoPanel('https://www.doubao.com/chat/create-image', '豆包 5.5', { stealth: preferStealth });
-      if (wasUnmounted) await new Promise((r) => setTimeout(r, 900));
+      if (wasUnmounted && !IS_DOCKED_DOUBAO) await new Promise((r) => setTimeout(r, 900));
       await window.renderCanvasDesktop.pushDoubaoBatch({
         items: [
           {
@@ -1842,7 +1842,7 @@ async function runPromptHub(hubNode) {
     const preferStealth = IS_DESKTOP && localStorage.getItem('rc_doubao_stealth') === '1';
     openDoubaoPanel(targetUrl, label, { stealth: preferStealth });
     if (IS_DESKTOP && window.renderCanvasDesktop?.pushDoubaoBatch && createdTasks.length > 0) {
-      if (wasUnmounted) await new Promise((r) => setTimeout(r, 900));
+      if (wasUnmounted && !IS_DOCKED_DOUBAO) await new Promise((r) => setTimeout(r, 900));
       const autoSubmitChecked = Boolean(document.getElementById('chkDoubaoAutoSubmit')?.checked);
       const taskEntries = createdTasks.map((t, idx) => {
         const mNode = readyModels[idx] || state.nodes.find((n) => n.id === t.sourceNodeId);
@@ -1878,7 +1878,7 @@ async function runPromptHub(hubNode) {
         toast(`已推送至右侧 ${label}，出图完成后将自动云端同步回画布！`, 'success');
       }
     } else if (IS_DESKTOP) {
-      if (wasUnmounted) await new Promise((r) => setTimeout(r, 900));
+      if (wasUnmounted && !IS_DOCKED_DOUBAO) await new Promise((r) => setTimeout(r, 900));
       await pushHubToEmbeddedDoubao(hubNode, createdTasks[0]?.id || null);
     } else {
       await copyText(doubaoPrompt);
@@ -2497,7 +2497,7 @@ const annotator = new RedBoxAnnotator({
       const preferStealth = IS_DESKTOP && localStorage.getItem('rc_doubao_stealth') === '1';
       openDoubaoPanel('https://www.doubao.com/chat/create-image', '豆包 5.5', { stealth: preferStealth });
       if (IS_DESKTOP && window.renderCanvasDesktop?.pushDoubaoBatch && createdTask) {
-        if (wasUnmounted) await new Promise((r) => setTimeout(r, 900));
+        if (wasUnmounted && !IS_DOCKED_DOUBAO) await new Promise((r) => setTimeout(r, 900));
         const autoSubmitChecked = Boolean(document.getElementById('chkDoubaoAutoSubmit')?.checked);
         const batchRes = await window.renderCanvasDesktop.pushDoubaoBatch({
           items: [
@@ -3561,6 +3561,8 @@ async function autoResumePendingDoubaoTasks() {
     .filter((t) => {
       if (t.engine !== 'doubao55') return false;
       if (t.status !== 'pending' && t.status !== 'running') return false;
+      const ts = Date.parse(t.startedAt || t.createdAt || '') || 0;
+      if (ts && Date.now() - ts >= 10 * 60 * 1000) return false;
       const card = state.nodes.find((n) => n.id === t.resultNodeId);
       return Boolean(card && !card.imageUrl);
     });
@@ -3633,9 +3635,11 @@ async function autoResumePendingDoubaoTasks() {
   if (!jobs.length) return;
   const preferStealth = localStorage.getItem('rc_doubao_stealth') === '1';
   openDoubaoPanel('https://www.doubao.com/chat/create-image', '豆包 5.5', { stealth: preferStealth });
-  await new Promise((r) => setTimeout(r, 1400));
-  await window.renderCanvasDesktop.pushDoubaoBatch({ items: jobs });
-  toast(`已自动接力恢复 ${unfinished.length} 张未完成的豆包排队任务！`, 'success');
+  await new Promise((r) => setTimeout(r, IS_DOCKED_DOUBAO ? 300 : 1400));
+  const res = await window.renderCanvasDesktop.pushDoubaoBatch({ items: jobs });
+  if (!res?.alreadyActive && res?.queued > 0) {
+    toast(`已自动接力恢复 ${unfinished.length} 张未完成的豆包排队任务！`, 'success');
+  }
 }
 
 async function boot() {

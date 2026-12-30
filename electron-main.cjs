@@ -10,6 +10,7 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 let serverProc = null;
 let mainWindow = null;
 let doubaoWebContents = null;
+let doubaoFactory = null;
 let ingestContext = { projectId: null, parentNodeId: null, engineLabel: '豆包 5.5', taskId: null };
 let doubaoAutoSyncEnabled = true;
 const seenDoubaoCloudUrls = new Set();
@@ -950,9 +951,9 @@ async function pushSingleItemToDoubao(wc, payload) {
     };
   }
 
-  // Snapshot existing assistant-generated images before sending so we detect the new output cleanly
+  // Snapshot already-visible images so we only detect newly generated outputs (using consistent qualityKey!)
   const existing = await scanGeneratedImagesInWebview(wc).catch(() => []);
-  for (const item of existing) seenDoubaoCloudUrls.add(item.key || normalizeImageKey(item.url));
+  for (const item of existing) seenDoubaoCloudUrls.add(qualityKey(item.url));
 
   let uploadedCount = 0;
   let uploadMethod = 'none';
@@ -1077,7 +1078,10 @@ async function processDoubaoBatchQueue() {
         }
       }
 
-      // Wait for embedded Doubao webview to mount
+      // Ensure embedded/docked Doubao webview is created & mounted
+      if (!doubaoWebContents || doubaoWebContents.isDestroyed()) {
+        try { doubaoFactory?.(); } catch {}
+      }
       for (let i = 0; i < 32 && (!doubaoWebContents || doubaoWebContents.isDestroyed()); i++) {
         await sleep(250);
       }
@@ -1113,19 +1117,19 @@ async function processDoubaoBatchQueue() {
       const collectFreshImages = async () => {
         if (!doubaoWebContents || doubaoWebContents.isDestroyed() || doubaoWebContents.isLoading()) return 0;
         const found = await scanGeneratedImagesInWebview(doubaoWebContents).catch(() => []);
-        const fresh = found.filter((x) => !seenDoubaoCloudUrls.has(x.key || normalizeImageKey(x.url)));
+        const fresh = found.filter((x) => !seenDoubaoCloudUrls.has(qualityKey(x.url)));
         if (fresh.length === 0) return 0;
 
         await sleep(1200);
         const settled = await scanGeneratedImagesInWebview(doubaoWebContents).catch(() => found);
-        const settledFresh = settled.filter((x) => !seenDoubaoCloudUrls.has(x.key || normalizeImageKey(x.url)));
+        const settledFresh = settled.filter((x) => !seenDoubaoCloudUrls.has(qualityKey(x.url)));
         const candidates = settledFresh.length > 0 ? settledFresh : fresh;
         let added = 0;
 
         for (const item of candidates) {
-          const key = item.key || normalizeImageKey(item.url);
-          if (seenDoubaoCloudUrls.has(key)) continue;
-          seenDoubaoCloudUrls.add(key);
+          const qk = qualityKey(item.url);
+          if (seenDoubaoCloudUrls.has(qk)) continue;
+          seenDoubaoCloudUrls.add(qk);
 
           const targetTaskId = remainingTaskIds.shift() || null;
           doubaoActiveTaskId = remainingTaskIds[0] || null;
@@ -1322,15 +1326,16 @@ async function processDoubaoBatchQueue() {
         }
       }
 
-      // If any cards still weren't filled after all phases, keep clear hint
+      // If any cards still weren't filled after all phases, mark them errored so employee never stays stuck in 'working'!
       if (remainingTaskIds.length > 0 && !doubaoBatchCancelled) {
+        const timeoutMsg = syncedCount > 0
+          ? `已同步 ${syncedCount}/${totalCards} 张，其余超时 · 请点右上角「豆包 5.5」查看或点「同步成图」`
+          : '豆包本次生成超时，请点右上角「豆包 5.5」查看或点「同步成图」';
         for (const tid of remainingTaskIds) {
           if (projectId && tid) {
-            await postJson(`/api/projects/${encodeURIComponent(projectId)}/tasks/stage`, {
+            await postJson(`/api/projects/${encodeURIComponent(projectId)}/tasks/complete`, {
               taskId: tid,
-              stageLabel: syncedCount > 0
-                ? `已同步 ${syncedCount}/${totalCards} 张 · 若右侧已出图请点「同步成图」`
-                : `等待 ${engineLabel} 出图（右侧出图后点「同步成图」或自动同步）`,
+              error: timeoutMsg,
             }).catch(() => {});
           }
         }
@@ -1352,6 +1357,9 @@ async function processDoubaoBatchQueue() {
 // IPC: Auto-push single Model Image + Reference Image + Assembled Prompt into Doubao / Jimeng
 ipcMain.handle('push-to-doubao', async (_e, payload) => {
   try {
+    if (!doubaoWebContents || doubaoWebContents.isDestroyed()) {
+      try { doubaoFactory?.(); } catch {}
+    }
     for (let i = 0; i < 15 && !doubaoWebContents; i++) {
       await sleep(250);
     }
@@ -1369,14 +1377,53 @@ ipcMain.handle('push-doubao-batch', async (_e, payload) => {
   try {
     const items = Array.isArray(payload?.items) ? payload.items : [];
     if (!items.length) return { ok: false, error: '没有待推送的豆包任务' };
+
+    // Deduplicate against currently running or queued taskIds so re-opening canvas never interrupts/double-queues!
+    const existingIds = new Set(doubaoActiveTaskIds || []);
+    for (const qItem of doubaoBatchQueue) {
+      if (Array.isArray(qItem.taskIds)) qItem.taskIds.forEach((id) => existingIds.add(id));
+      if (Array.isArray(qItem.taskEntries)) qItem.taskEntries.forEach((e) => e?.taskId && existingIds.add(e.taskId));
+      if (qItem.taskId) existingIds.add(qItem.taskId);
+    }
+
+    const freshItems = [];
     for (const item of items) {
+      const ids = Array.isArray(item.taskIds) && item.taskIds.length
+        ? item.taskIds
+        : Array.isArray(item.taskEntries) && item.taskEntries.length
+          ? item.taskEntries.map((e) => e.taskId)
+          : item.taskId
+            ? [item.taskId]
+            : [];
+      if (ids.length === 0 || ids.some((id) => !existingIds.has(id))) {
+        const filteredIds = ids.filter((id) => !existingIds.has(id));
+        if (ids.length > 0 && filteredIds.length > 0) {
+          freshItems.push({
+            ...item,
+            taskIds: filteredIds,
+            taskEntries: Array.isArray(item.taskEntries)
+              ? item.taskEntries.filter((e) => filteredIds.includes(e?.taskId))
+              : undefined,
+          });
+          filteredIds.forEach((id) => existingIds.add(id));
+        } else {
+          freshItems.push(item);
+          ids.forEach((id) => existingIds.add(id));
+        }
+      }
+    }
+
+    if (!freshItems.length) {
+      return { ok: true, queued: 0, running: doubaoBatchRunning, alreadyActive: true };
+    }
+    for (const item of freshItems) {
       doubaoBatchQueue.push(item);
     }
     // Kick off sequential relay loop asynchronously
     processDoubaoBatchQueue().catch((err) => {
       console.error('[RenderCanvas Desktop] Doubao batch error:', err);
     });
-    return { ok: true, queued: items.length, running: true };
+    return { ok: true, queued: freshItems.length, running: true };
   } catch (err) {
     return { ok: false, error: err?.message || '启动豆包批量接力失败' };
   }
@@ -1528,9 +1575,14 @@ if (require.main === module) {
   });
 }
 
+function setDoubaoFactory(fn) {
+  doubaoFactory = typeof fn === 'function' ? fn : null;
+}
+
 module.exports = {
   setupDoubaoPartition,
   setDoubaoWebContents,
+  setDoubaoFactory,
   getDoubaoWebContents: () => doubaoWebContents,
   ensureBackendServer,
 };
