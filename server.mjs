@@ -778,7 +778,7 @@ async function runGeminiDirectTask(projectId, task, geminiCfg) {
   const started = Date.now();
   try {
     const modelName = task.modelId || geminiCfg.model || 'gemini-nano-banana-3';
-    const resolution = task.resolution || (task.mode === 'upscale_4k' || task.mode === 'redbox_refine_4k' ? '4K' : '2K');
+    const resolution = ['1K', '2K', '4K', '8K'].includes(task.resolution) ? task.resolution : '4K'; // 默认4K，全景不糊
     const aspectRatio = task.aspectRatio && task.aspectRatio !== 'auto' ? task.aspectRatio : null;
     const thinkingLevel = task.thinkingLevel || 'medium';
     const baseUrl = (geminiCfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
@@ -840,9 +840,9 @@ async function runGeminiDirectTask(projectId, task, geminiCfg) {
     };
 
     let { resp, json } = await callOnce(generationConfig);
-    // Graceful fallback if an older model rejects thinkingConfig or 8K imageSize
-    if (!resp.ok && resp.status === 400 && (generationConfig.thinkingConfig || resolution === '8K')) {
-      const fallbackCfg = { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { imageSize: resolution === '8K' ? '4K' : resolution } };
+    // Graceful fallback if an older model rejects thinkingConfig or high imageSize (8K→4K→2K)
+    if (!resp.ok && resp.status === 400 && (generationConfig.thinkingConfig || resolution === '8K' || resolution === '4K')) {
+      const fallbackCfg = { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { imageSize: resolution === '8K' ? '4K' : resolution === '4K' ? '2K' : resolution } };
       if (aspectRatio) fallbackCfg.imageConfig.aspectRatio = aspectRatio;
       ({ resp, json } = await callOnce(fallbackCfg));
     }
@@ -885,7 +885,8 @@ async function runDoubaoDirectTask(projectId, task, doubaoCfg) {
     const body = {
       model: doubaoCfg.model || 'doubao-seedream-5-5',
       prompt: task.assembledPrompt || task.prompt || '室内建筑摄影效果图',
-      size: '2K',
+      // 豆包 Seedream 最高 4K（无 8K）；默认 4K，接口拒绝时下方降 2K 重试
+      size: ['1K', '2K', '4K'].includes(task.resolution) ? task.resolution : '4K',
       response_format: 'b64_json',
     };
     if (task.sourceImagePath && fs.existsSync(task.sourceImagePath)) {
@@ -895,14 +896,19 @@ async function runDoubaoDirectTask(projectId, task, doubaoCfg) {
       body.image = `data:${mime};base64,${b64}`;
     }
 
-    const resp = await fetch(`${baseUrl}/images/generations`, {
+    const postDoubao = (b) => fetch(`${baseUrl}/images/generations`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${doubaoCfg.apiKey}`,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(b),
     });
+    let resp = await postDoubao(body);
+    if (!resp.ok && resp.status === 400 && body.size === '4K') {
+      body.size = '2K'; // 账号/模型不支持 4K 时降档，不让任务直接失败
+      resp = await postDoubao(body);
+    }
     const json = await resp.json();
     if (!resp.ok) throw new Error(json?.error?.message || `豆包 API HTTP ${resp.status}`);
 
@@ -921,7 +927,7 @@ async function runDoubaoDirectTask(projectId, task, doubaoCfg) {
       ext: '.png',
       elapsedMs: Date.now() - started,
       tokenCount: json?.usage?.total_tokens ?? null,
-      providerLabel: `火山方舟 · ${body.model}`,
+      providerLabel: `火山方舟 · ${body.model} · ${body.size}`,
     });
   } catch (err) {
     await finalizeTaskResult(projectId, task.id, { error: err?.message || '豆包直连生成失败' });
@@ -1556,7 +1562,8 @@ async function handleApi(req, res, parsedUrl) {
         const agentAutoReady = engine !== 'doubao55' && agentWatchClients.size > 0;
         const doubaoCloudWait = engine === 'doubao55' && !hasDoubaoKey;
         const willAutoRun = directApiReady || agentAutoReady || doubaoCloudWait;
-        const estimatedSec = mode === 'upscale_4k' || mode === 'redbox_refine_4k' ? 24 : engine === 'doubao55' ? 16 : 20;
+        const taskResolution = ['1K', '2K', '4K', '8K'].includes(item.resolution) ? item.resolution : (['1K', '2K', '4K', '8K'].includes(hubNode?.resolution) ? hubNode.resolution : '4K');
+        const estimatedSec = engine === 'doubao55' ? 30 : taskResolution === '8K' ? 150 : taskResolution === '4K' ? 90 : 30; // 4K更慢更耗额度
 
         // First card starts running right away; subsequent cards in a batch enter clean 'waiting_turn' relay state
         const isFirstInRelay = runningCountAlready === 0;
@@ -1586,6 +1593,7 @@ async function handleApi(req, res, parsedUrl) {
           originModelImageUrl: originModelNode?.imageUrl || '',
           prompt: item.prompt || hubNode?.prompt || sourceNode?.prompt || '',
           model: isDoubao ? '豆包 5.5' : isBananaDirect ? 'Nano Banana 3' : 'Nano Banana 4K',
+          resolution: taskResolution,
           status: initialNodeStatus,
           queuePosition,
           startedAt: initialNodeStatus === 'running' ? new Date().toISOString() : null,
@@ -1636,7 +1644,7 @@ async function handleApi(req, res, parsedUrl) {
           prompt: item.prompt || hubNode?.prompt || sourceNode?.prompt || '',
           assembledPrompt: item.assembledPrompt || item.prompt || '',
           modelId: item.modelId || '',
-          resolution: item.resolution || (mode === 'upscale_4k' ? '4K' : '2K'),
+          resolution: taskResolution, // 默认4K（见上 taskResolution）
           aspectRatio: item.aspectRatio || hubNode?.aspectRatio || sourceNode?.aspectRatio || 'auto',
           thinkingLevel: item.thinkingLevel || hubNode?.thinkingLevel || 'medium',
           title: item.title || hubNode?.title || sourceNode?.title || '效果图任务',

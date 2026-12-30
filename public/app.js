@@ -42,6 +42,17 @@ const MODEL_OPTIONS = [
 ];
 
 const RESOLUTION_OPTIONS = ['1K', '2K', '4K', '8K'];
+// Shuai 2026-12-31: 全景太糊，默认 4K；记住上次选择（手动切 2K 推敲后新方案跟随）
+const DEFAULT_RESOLUTION = '4K';
+function lastResolution() {
+  try {
+    const v = localStorage.getItem('ss-canvas-last-resolution');
+    return RESOLUTION_OPTIONS.includes(v) ? v : DEFAULT_RESOLUTION;
+  } catch { return DEFAULT_RESOLUTION; }
+}
+function rememberResolution(v) {
+  try { if (RESOLUTION_OPTIONS.includes(v)) localStorage.setItem('ss-canvas-last-resolution', v); } catch {}
+}
 const RATIO_OPTIONS = [
   { id: 'auto', label: 'Auto' },
   { id: '16:9', label: '16:9' },
@@ -1155,7 +1166,7 @@ function renderPromptHubCard(card, node) {
     node.selectedModel = 'banana3';
   }
   const selectedModel = node.selectedModel || 'doubao55';
-  const resolution = node.resolution || '2K';
+  const resolution = node.resolution || lastResolution();
   const aspectRatio = node.aspectRatio || 'auto';
   const thinkingLevel = node.thinkingLevel || 'medium';
   const statusTag = node.status === 'queued' ? '<span class="node-status-tag">排队中</span>' : '';
@@ -1227,7 +1238,7 @@ function renderPromptHubCard(card, node) {
     (m) => `<option value="${m.id}" ${selectedModel === m.id ? 'selected' : ''}>${m.label}</option>`
   ).join('');
   const resHtml = RESOLUTION_OPTIONS.map(
-    (r) => `<option value="${r}" ${resolution === r ? 'selected' : ''}>${r}${r === '2K' ? ' (推敲)' : r === '4K' ? ' (精修)' : ''}</option>`
+    (r) => `<option value="${r}" ${resolution === r ? 'selected' : ''}>${r}${r === '2K' ? ' (推敲·快)' : r === '4K' ? ' (默认·精修)' : r === '8K' ? ' (最慢)' : ''}</option>`
   ).join('');
   const ratioHtml = RATIO_OPTIONS.map(
     (r) => `<option value="${r.id}" ${aspectRatio === r.id ? 'selected' : ''}>${r.label}</option>`
@@ -1284,7 +1295,7 @@ function renderPromptHubCard(card, node) {
       <div class="hub-params-row ${(node.selectedModel || 'doubao55') === 'doubao55' ? 'hidden' : ''}">
         <div class="hub-param-box">
           <span class="hub-param-label">画质 Resolution</span>
-          <select class="hub-param-select hub-res-select" title="先选 2K 快速推敲，满意再切 4K / 8K">${resHtml}</select>
+          <select class="hub-param-select hub-res-select" title="默认 4K（全景不糊）；4K 更慢、更耗额度，快速推敲可切 2K">${resHtml}</select>
         </div>
         <div class="hub-param-box">
           <span class="hub-param-label">比例 Ratio</span>
@@ -1302,7 +1313,7 @@ function renderPromptHubCard(card, node) {
 
       <div class="hub-route-hint" title="${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力：逐张上传模型图+参考图与提示词到右侧豆包，出图后自动同步上墙' : '免绑卡双通道：优先使用 Antigravity 内置免费额度，耗尽时自动切换侧边 AI Studio 网页版接力出图并回传画布'}">
         <span class="route-dot"></span>
-        <span>${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力：逐张上传模型图与提示词 → 生成完成自动同步回画布' : '智能路由：Antigravity 内置优先 → 耗尽自动切换 AI Studio 网页接力（0 绑卡）'}</span>
+        <span>${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力：网页版无分辨率档位，按原图回传（全景偏糊，要 4K 请选 Nano Banana）' : `智能路由：Antigravity 内置优先 → 耗尽自动切换 AI Studio 网页接力 · 当前 ${resolution}（4K 更慢更耗额度）`}</span>
       </div>
 
       <div class="hub-footer">
@@ -1322,6 +1333,7 @@ function renderPromptHubCard(card, node) {
 
   card.querySelector('.hub-res-select').addEventListener('change', (e) => {
     node.resolution = e.target.value;
+    rememberResolution(e.target.value);
     scheduleSave();
   });
 
@@ -1600,6 +1612,7 @@ async function handleNodeAction(node, action) {
       title: `迭代 · ${node.title || '方案'}`,
       prompt: node.prompt || '',
       selectedModel: 'doubao55',
+    resolution: lastResolution(),
       x: node.x + (node.width || 296) + 100,
       y: node.y,
       width: 356,
@@ -1928,7 +1941,7 @@ async function _runPromptHubInner(hubNode) {
   }
 
   // Banana 1 / 2 / 2.1 / 3: Fan out ALL connected model screenshots with exact AI Studio Playground params!
-  const chosenRes = hubNode.resolution || '2K';
+  const chosenRes = hubNode.resolution || lastResolution();
   const chosenRatio = hubNode.aspectRatio || 'auto';
   const chosenThink = hubNode.thinkingLevel || 'medium';
   const batchTasks = readyModels.map((mNode) => {
@@ -2069,6 +2082,7 @@ function createWorkflowTemplate() {
     title: `出图方案 ${idx}`,
     prompt: PROMPT_PRESETS[0].text,
     selectedModel: 'doubao55',
+    resolution: lastResolution(),
     x: 486,
     y: baseY + 95,
     width: 356,
@@ -2476,7 +2490,7 @@ function openQueueDrawer(tab = 'queue') {
 }
 
 const annotator = new RedBoxAnnotator({
-  onSave: async ({ node, cleanDataUrl, annotatedDataUrl, annotations, annotationNote, combinedPrompt, queueRender, queueBanana, engine = 'banana4k', resolution = '2K' }) => {
+  onSave: async ({ node, cleanDataUrl, annotatedDataUrl, annotations, annotationNote, combinedPrompt, queueRender, queueBanana, engine = 'banana4k', resolution = '4K' }) => {
     const uploaded = await api(`/api/projects/${state.projectId}/upload`, {
       method: 'POST',
       body: JSON.stringify({ dataUrl: annotatedDataUrl, prefix: 'annotated' }),
@@ -2566,7 +2580,7 @@ const annotator = new RedBoxAnnotator({
       return;
     }
 
-    const chosenRes = resolution === '4K' ? '4K' : '2K';
+    const chosenRes = RESOLUTION_OPTIONS.includes(resolution) ? resolution : '4K';
     await enqueueTasks([
       {
         sourceNodeId: node.id,
@@ -2687,6 +2701,7 @@ function bindEvents() {
       title: `出图方案 ${state.nodes.filter((n) => n.kind === 'prompt_hub').length + 1}`,
       prompt: PROMPT_PRESETS[0].text,
       selectedModel: 'doubao55',
+    resolution: lastResolution(),
       x: 440 + (state.nodes.length % 3) * 36,
       y: 120 + (state.nodes.length % 3) * 36,
       width: 356,
@@ -3356,6 +3371,7 @@ function bindEvents() {
           referenceControls: refNode?.imageUrl ? refNode.refControls : null,
           engine: 'banana4k',
           mode,
+          resolution: n.resolution || lastResolution(),
           prompt: n.prompt?.trim() || PROMPT_PRESETS[0].text,
           assembledPrompt: assembleHubPrompt(n),
           title: n.title,
@@ -3365,6 +3381,7 @@ function bindEvents() {
           sourceNodeId: n.id,
           engine: 'banana4k',
           mode,
+          resolution: lastResolution(),
           prompt: n.prompt?.trim() || (mode === 'banana_render' ? PROMPT_PRESETS[0].text : PROMPT_PRESETS[4].text),
           assembledPrompt: n.prompt?.trim() || '',
           title: n.title,

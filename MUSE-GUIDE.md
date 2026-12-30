@@ -28,3 +28,6 @@
 
 - Muse 修改代码后直接 `git pull --rebase origin main` 并推送到 `main`；
 - 用户在 Mac 打开 `SS AI STUDIO.app` → **「SS · 老板」电脑** → 点击 **「🔄 与 Muse 全平台双向同步」** 即可同时拉取本仓库与 `antigravity-arch-workspace` 的全部更新，并在 Google Drive 自动清理画布中已删除的旧图。
+
+## 4. 生成默认 4K（2026-12-31，Shuai：全景太糊）
+- 画布手动生成默认 4K、记住上次选择；server 队列/Gemini 直连/豆包直连默认 4K（豆包最高 4K，400 降 2K；Gemini 8K→4K→2K 降档重试）。豆包网页接力无分辨率档位，界面已标注，要真 4K 用 Nano Banana。4K 更慢更耗额度，预计时长已按档位调整。合并勿改回 2K 默认。
