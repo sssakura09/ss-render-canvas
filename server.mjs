@@ -280,7 +280,8 @@ const downgradeResolution = (r) => (r === '4K' ? '2K' : r === '2K' ? '1K' : null
 // 单任务总上限（秒）：含接力网页操作；收尾/无进展单独上限 180s（stage 不更新即判卡）
 const taskHardCapSec = (t) => (t.engine === 'doubao55' ? 240 : t.resolution === '4K' ? 420 : t.resolution === '2K' ? 300 : 240);
 const STAGE_STALE_SEC = 180;
-const MAX_AUTO_RETRIES = 2;
+// 省额度模式：关闭看门狗自动重排，防止超时后反复拉起新会话白烧额度
+const MAX_AUTO_RETRIES = 0;
 function pokeStudioBanana(projectId) {
   fetch('http://127.0.0.1:43388/api/pipeline/trigger-banana', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -330,7 +331,7 @@ async function taskWatchdogTick() {
         console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> retry ${nextRes} #${task.retryCount}`);
       } else {
         task.status = 'failed';
-        task.error = `${reason}，已自动重试 ${task.retryCount} 次仍未完成。点卡片「一键重试」再试，或换豆包。`;
+        task.error = `${reason}（省额度模式已关闭自动重试，不会继续消耗额度）。日常改图建议用豆包，定稿后去 Chrome AI Studio 放大 4K。`;
         task.finishedAt = new Date().toISOString();
         if (node) { node.status = 'failed'; node.error = task.error; }
         console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> failed`);

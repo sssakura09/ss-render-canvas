@@ -1312,9 +1312,9 @@ function renderPromptHubCard(card, node) {
 
       <div class="hub-assembled-preview ${refPreview ? '' : 'hidden'}" data-hub-preview>${escapeHtml(refPreview)}</div>
 
-      <div class="hub-route-hint" title="${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力：逐张上传模型图+参考图与提示词到右侧豆包，出图后自动同步上墙' : '免绑卡双通道：优先使用 Antigravity 内置免费额度，耗尽时自动切换侧边 AI Studio 网页版接力出图并回传画布'}">
+      <div class="hub-route-hint" title="${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力（0 耗 Antigravity 额度）：逐张上传模型图+参考图与提示词到右侧豆包，出图后自动同步上墙' : '省额度模式：已关闭后台自动拉起 Antigravity 跑 Banana 队列；全定稿后可点「复制词」到 Chrome AI Studio 网页端放大 4K（0 耗 Antigravity 额度）'}">
         <span class="route-dot"></span>
-        <span>${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力：网页版无分辨率档位，按原图回传（全景偏糊，要 4K 请选 Nano Banana）' : `智能路由：Antigravity 内置优先 → 耗尽自动切换 AI Studio 网页接力 · 当前 ${resolution}（4K 更慢更耗额度）`}</span>
+        <span>${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力（0 耗 Antigravity 额度 · 日常出图/改图推荐，定稿后去 AI Studio 放大 4K）' : `省额度模式：已暂停后台自动消耗 Antigravity 额度 · 定稿后可点「复制词」去 AI Studio 放大 ${resolution}`}</span>
       </div>
 
       <div class="hub-footer">
@@ -2494,7 +2494,7 @@ function openQueueDrawer(tab = 'queue') {
 }
 
 const annotator = new RedBoxAnnotator({
-  onSave: async ({ node, cleanDataUrl, annotatedDataUrl, annotations, annotationNote, combinedPrompt, queueRender, queueBanana, engine = 'banana4k', resolution = '4K' }) => {
+  onSave: async ({ node, cleanDataUrl, annotatedDataUrl, annotations, annotationNote, combinedPrompt, queueRender, queueBanana, engine = 'doubao55', resolution = '4K' }) => {
     const uploaded = await api(`/api/projects/${state.projectId}/upload`, {
       method: 'POST',
       body: JSON.stringify({ dataUrl: annotatedDataUrl, prefix: 'annotated' }),
