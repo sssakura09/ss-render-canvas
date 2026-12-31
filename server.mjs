@@ -745,6 +745,17 @@ function imageDimensions(buf) {
   return null;
 }
 const RES_LONG_EDGE = { '1K': 1024, '2K': 2048, '4K': 3840 };
+// 失败提示可操作化：原始 ENOENT 老板看不懂，补上该做什么
+function actionableError(error) {
+  const msg = String(error || '');
+  if (/DevToolsActivePort|无法连接浏览器|browser.*(connect|连接)/i.test(msg) && !/专用 Chrome|一键重试/.test(msg)) {
+    return msg + '｜怎么办：这是接力浏览器没连上，不是额度问题。点「一键重试」会先新开浏览器会话、再自动拉起专用 Chrome 窗口打开 AI Studio；若弹出 Google 登录，请在那个专用窗口登录一次（会员账号）后重试。';
+  }
+  if (/image-generator|1344|低清充/.test(msg) && !/一键重试/.test(msg)) {
+    return msg + '｜怎么办：全景/4K 不走内置生图（只出 16:9 低清），点「一键重试」将直接走 AI Studio 网页端 4K。';
+  }
+  return msg;
+}
 
 async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext = '.png', title, model, tags, note, error, elapsedMs, tokenCount, providerLabel }) {
   const state = await loadProject(projectId);
@@ -757,12 +768,12 @@ async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext 
   if (error) {
     if (task) {
       task.status = 'failed';
-      task.error = String(error);
+      task.error = actionableError(error);
       task.finishedAt = new Date().toISOString();
     }
     if (placeholderNode) {
       placeholderNode.status = 'failed';
-      placeholderNode.error = String(error);
+      placeholderNode.error = actionableError(error);
     }
     if (parentNode) parentNode.status = 'done';
     await saveProject(projectId, state);
