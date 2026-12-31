@@ -280,8 +280,7 @@ const downgradeResolution = (r) => (r === '4K' ? '2K' : r === '2K' ? '1K' : null
 // 单任务总上限（秒）：含接力网页操作；收尾/无进展单独上限 180s（stage 不更新即判卡）
 const taskHardCapSec = (t) => (t.engine === 'doubao55' ? 240 : t.resolution === '4K' ? 420 : t.resolution === '2K' ? 300 : 240);
 const STAGE_STALE_SEC = 180;
-// 省额度模式：关闭看门狗自动重排，防止超时后反复拉起新会话白烧额度
-const MAX_AUTO_RETRIES = 0;
+const MAX_AUTO_RETRIES = 2;
 function pokeStudioBanana(projectId) {
   fetch('http://127.0.0.1:43388/api/pipeline/trigger-banana', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -298,7 +297,7 @@ async function taskWatchdogTick() {
     try { taskData = await loadTasks(projectId); state = await loadProject(projectId); } catch { continue; }
     let changed = false;
     for (const task of taskData.tasks || []) {
-      if (task.status !== 'running' || task.runner === 'direct') continue;
+      if (task.status !== 'running' || task.runner === 'direct' || task.engine === 'muse_upscale') continue; // Muse放大等同步处理，不判卡
       const startedMs = task.startedAt ? new Date(task.startedAt).getTime() : 0;
       if (!startedMs) continue;
       const now = Date.now();
@@ -331,7 +330,7 @@ async function taskWatchdogTick() {
         console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> retry ${nextRes} #${task.retryCount}`);
       } else {
         task.status = 'failed';
-        task.error = `${reason}（省额度模式已关闭自动重试，不会继续消耗额度）。日常改图建议用豆包，定稿后去 Chrome AI Studio 放大 4K。`;
+        task.error = `${reason}，已自动重试 ${task.retryCount} 次仍未完成。点卡片「一键重试」再试，或换豆包。`;
         task.finishedAt = new Date().toISOString();
         if (node) { node.status = 'failed'; node.error = task.error; }
         console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> failed`);
@@ -798,14 +797,15 @@ async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext 
   const dims = imageDimensions(await fsp.readFile(destPath).catch(() => Buffer.alloc(0)));
   const wantRes = clampResolution(task?.resolution || '4K');
   const longEdge = dims ? Math.max(dims.width, dims.height) : 0;
-  const underRes = !!(dims && task?.engine !== 'doubao55' && longEdge < RES_LONG_EDGE[wantRes] * 0.8);
+  const underRes = !!(dims && task?.engine !== 'doubao55' && task?.engine !== 'muse_upscale' && longEdge < RES_LONG_EDGE[wantRes] * 0.8); // Muse放大上限约3008长边，不按4K判低清
   const resNote = dims ? `实际 ${dims.width}×${dims.height}${underRes ? `，未达 ${wantRes}（疑似截图取图）` : ''}` : '';
   if (underRes && providerLabel && !providerLabel.includes('实际')) providerLabel = `${providerLabel} · ${resNote}`;
 
   const isDoubao = task?.engine === 'doubao55';
+  const isMuseUpscale = task?.engine === 'muse_upscale';
   const isBananaDirect = task?.mode === 'banana_render';
-  const nodeKind = isDoubao ? 'doubao' : isBananaDirect ? 'banana_render' : 'banana4k';
-  const edgeLabel = isDoubao ? '豆包 5.5' : isBananaDirect ? 'Banana 3' : 'Banana 4K';
+  const nodeKind = isMuseUpscale ? 'muse_upscale' : isDoubao ? 'doubao' : isBananaDirect ? 'banana_render' : 'banana4k';
+  const edgeLabel = isMuseUpscale ? 'Muse 放大' : isDoubao ? '豆包 5.5' : isBananaDirect ? 'Banana 3' : 'Banana 4K';
   const computedElapsedMs =
     typeof elapsedMs === 'number'
       ? elapsedMs
@@ -895,6 +895,20 @@ async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext 
     tokenCount: targetNode.tokenCount,
   });
   broadcast('tasks_updated', { projectId, tasks: taskData.tasks });
+  // Muse 放大完成 → 自动交接交互师对应空间（已知空间时替换同点位/同图，未知则等老板手动发）
+  if (isMuseUpscale && task?.archProjectId && task?.roomName) {
+    try {
+      const r = await fetch('http://127.0.0.1:43388/api/pipeline/deliver-render', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourcePath: destPath, targetProjectId: task.archProjectId, floor: task.floor, roomName: task.roomName, label: targetNode.title, canvasProjectId: projectId, nodeId: targetNode.id, mode: 'append' }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const d = await r.json().catch(() => ({}));
+      task.autoDelivered = r.ok && d.ok !== false;
+      targetNode.deliveredTo = task.autoDelivered ? { projectId: task.archProjectId, floor: task.floor, roomName: task.roomName } : targetNode.deliveredTo;
+      await saveProject(projectId, state); await saveTasks(projectId, taskData);
+    } catch { task.autoDelivered = false; }
+  }
   return { ok: true, node: targetNode, task };
 }
 
@@ -1685,8 +1699,9 @@ async function handleApi(req, res, parsedUrl) {
 
         const engine = item.engine || 'banana4k';
         const mode = item.mode || 'upscale_4k';
-        const directApiReady = (engine === 'doubao55' && hasDoubaoKey) || (engine !== 'doubao55' && hasGeminiKey);
-        const agentAutoReady = engine !== 'doubao55' && agentWatchClients.size > 0;
+        const isMuseUpscale = engine === 'muse_upscale';
+        const directApiReady = !isMuseUpscale && ((engine === 'doubao55' && hasDoubaoKey) || (engine !== 'doubao55' && hasGeminiKey));
+        const agentAutoReady = !isMuseUpscale && engine !== 'doubao55' && agentWatchClients.size > 0;
         const doubaoCloudWait = engine === 'doubao55' && !hasDoubaoKey;
         const willAutoRun = directApiReady || agentAutoReady || doubaoCloudWait;
         const taskResolution = clampResolution(item.resolution || hubNode?.resolution); // 8K自动钳4K
@@ -1703,13 +1718,13 @@ async function handleApi(req, res, parsedUrl) {
         const pos = findNextFreePosition(state.nodes, anchorNode);
         const isDoubao = engine === 'doubao55';
         const isBananaDirect = mode === 'banana_render';
-        const nodeKind = isDoubao ? 'doubao' : isBananaDirect ? 'banana_render' : 'banana4k';
-        const edgeLabel = isDoubao ? '豆包 5.5' : isBananaDirect ? 'Banana 3' : 'Banana 4K';
+        const nodeKind = isMuseUpscale ? 'muse_upscale' : isDoubao ? 'doubao' : isBananaDirect ? 'banana_render' : 'banana4k';
+        const edgeLabel = isMuseUpscale ? 'Muse 放大' : isDoubao ? '豆包 5.5' : isBananaDirect ? 'Banana 3' : 'Banana 4K';
 
         const placeholderNode = {
           id: `node_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
           kind: nodeKind,
-          title: `${isDoubao ? '豆包 5.5' : isBananaDirect ? 'Banana 3' : 'Banana 4K'} · ${item.title || anchorNode?.title || '效果图'} v${siblingCount + 1}`,
+          title: `${isMuseUpscale ? 'Muse 放大' : isDoubao ? '豆包 5.5' : isBananaDirect ? 'Banana 3' : 'Banana 4K'} · ${item.title || anchorNode?.title || '效果图'} v${siblingCount + 1}`,
           imageUrl: '',
           imagePath: '',
           previewImageUrl: sourceNode?.annotatedImageUrl || sourceNode?.imageUrl || item.sourceImageUrl || '',
@@ -1719,7 +1734,8 @@ async function handleApi(req, res, parsedUrl) {
           originModelImagePath: originModelNode?.imagePath || '',
           originModelImageUrl: originModelNode?.imageUrl || '',
           prompt: item.prompt || hubNode?.prompt || sourceNode?.prompt || '',
-          model: isDoubao ? '豆包 5.5' : isBananaDirect ? 'Nano Banana 3' : 'Nano Banana 4K',
+          model: isMuseUpscale ? 'Muse 放大' : isDoubao ? '豆包 5.5' : isBananaDirect ? 'Nano Banana 3' : 'Nano Banana 4K',
+          stageLabel: isMuseUpscale ? '等待 Muse 放大（同步后处理，放大完自动交交互师）' : '',
           resolution: taskResolution,
           status: initialNodeStatus,
           queuePosition,
@@ -1781,6 +1797,11 @@ async function handleApi(req, res, parsedUrl) {
           createdAt: new Date().toISOString(),
           resultNodeId: placeholderNode.id,
           resultImagePath: null,
+          channel: isMuseUpscale ? 'muse' : item.channel || '',
+          archProjectId: item.archProjectId || sourceNode?.deliveredTo?.projectId || '',
+          floor: item.floor || sourceNode?.deliveredTo?.floor || '',
+          roomName: item.roomName || sourceNode?.deliveredTo?.roomName || '',
+          deliveredTo: sourceNode?.deliveredTo || null,
           error: null,
         };
         placeholderNode.taskId = task.id;
@@ -1798,7 +1819,7 @@ async function handleApi(req, res, parsedUrl) {
       broadcast('canvas_updated', { projectId, reason: 'tasks_enqueued' });
 
       // Poke SS AI STUDIO immediately if any Nano Banana task needs zero-click Antigravity execution
-      const hasPendingBanana = created.some((t) => t.engine !== 'doubao55' && !hasGeminiKey);
+      const hasPendingBanana = created.some((t) => t.engine !== 'doubao55' && t.engine !== 'muse_upscale' && !hasGeminiKey);
       if (hasPendingBanana) {
         fetch('http://127.0.0.1:43388/api/pipeline/trigger-banana', {
           method: 'POST',

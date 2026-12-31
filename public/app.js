@@ -910,6 +910,7 @@ function renderImageCard(card, node) {
     doubao: { dot: 'dot-cyan', label: '豆包 5.5' },
     banana_render: { dot: 'dot-hub', label: 'Banana 3' },
     banana4k: { dot: 'dot-gold', label: 'Banana 4K' },
+    muse_upscale: { dot: 'dot-gold', label: 'Muse 放大' },
   };
   const meta = metaMap[node.kind] || metaMap.source;
   const statusTag = node.status === 'queued' ? '<span class="node-status-tag">排队中</span>' : '';
@@ -934,7 +935,7 @@ function renderImageCard(card, node) {
   } else if (node.kind === 'doubao' || node.kind === 'banana_render') {
     hoverBtns = `
       <button class="hover-btn hover-btn-primary" data-act="deliver-arch" title="确认定稿并直接同步给 3D 交互师对应空间">发给交互师</button>
-      <button class="hover-btn" data-act="banana-4k">放大 4K</button>
+      <button class="hover-btn" data-act="muse-upscale" title="跑 Muse 额度放大（全景约3008×1504），放大完自动交交互师">放大</button>
       <button class="hover-btn" data-act="annotate">红框局改</button>
       <button class="hover-btn" data-act="spawn-hub">改词迭代</button>
       <button class="hover-btn" data-act="toggle-reference">作参考图</button>
@@ -944,6 +945,7 @@ function renderImageCard(card, node) {
   } else {
     hoverBtns = `
       <button class="hover-btn hover-btn-primary" data-act="deliver-arch" title="确认定稿并直接同步给 3D 交互师对应空间">发给交互师</button>
+      <button class="hover-btn" data-act="muse-upscale" title="跑 Muse 额度放大，放大完自动交交互师">放大</button>
       <button class="hover-btn" data-act="compare">4K 对比</button>
       <button class="hover-btn" data-act="annotate">红框再改</button>
       <button class="hover-btn" data-act="spawn-hub">迭代</button>
@@ -1312,9 +1314,9 @@ function renderPromptHubCard(card, node) {
 
       <div class="hub-assembled-preview ${refPreview ? '' : 'hidden'}" data-hub-preview>${escapeHtml(refPreview)}</div>
 
-      <div class="hub-route-hint" title="${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力（0 耗 Antigravity 额度）：逐张上传模型图+参考图与提示词到右侧豆包，出图后自动同步上墙' : '省额度模式：已关闭后台自动拉起 Antigravity 跑 Banana 队列；全定稿后可点「复制词」到 Chrome AI Studio 网页端放大 4K（0 耗 Antigravity 额度）'}">
+      <div class="hub-route-hint" title="${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力：逐张上传模型图+参考图与提示词到右侧豆包，出图后自动同步上墙' : '免绑卡双通道：优先使用 Antigravity 内置免费额度，耗尽时自动切换侧边 AI Studio 网页版接力出图并回传画布'}">
         <span class="route-dot"></span>
-        <span>${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力（0 耗 Antigravity 额度 · 日常出图/改图推荐，定稿后去 AI Studio 放大 4K）' : `省额度模式：已暂停后台自动消耗 Antigravity 额度 · 定稿后可点「复制词」去 AI Studio 放大 ${resolution}`}</span>
+        <span>${(node.selectedModel || 'doubao55') === 'doubao55' ? '豆包自动接力：网页版无分辨率档位，按原图回传（全景偏糊，要 4K 请选 Nano Banana）' : `智能路由：Antigravity 内置优先 → 耗尽自动切换 AI Studio 网页接力 · 当前 ${resolution}（4K 更慢更耗额度）`}</span>
       </div>
 
       <div class="hub-footer">
@@ -1636,20 +1638,26 @@ async function handleNodeAction(node, action) {
     toast('已复制融合提示词', 'success');
   } else if (action === 'hub-run') {
     await runPromptHub(node);
-  } else if (action === 'banana-4k') {
-    const mode = Array.isArray(node.annotations) && node.annotations.length > 0 ? 'redbox_refine_4k' : 'upscale_4k';
+  } else if (action === 'muse-upscale' || action === 'banana-4k') {
+    // Shuai 2026-12-31: 放大跑 Muse 额度（全景上限约3008×1504、单图约2864×1616），
+    // 任务随 Drive 同步到 Muse 端处理，放大完自动交接交互师对应空间。
     await enqueueTasks([
       {
         sourceNodeId: node.id,
-        engine: 'banana4k',
-        mode,
-        prompt: node.prompt?.trim() || PROMPT_PRESETS[4].text,
-        assembledPrompt: node.prompt?.trim() || PROMPT_PRESETS[4].text,
+        engine: 'muse_upscale',
+        mode: 'muse_upscale',
+        channel: 'muse',
+        prompt: '忠实放大：构图/家具/材质/光影不变，只提升分辨率与细节；全景保持2:1等距柱状、左右接缝无缝。',
+        assembledPrompt: '忠实放大：构图/家具/材质/光影不变，只提升分辨率与细节；全景保持2:1等距柱状、左右接缝无缝。',
         title: node.title,
+        archProjectId: node.deliveredTo?.projectId || state.linkedArchProjectId || '',
+        floor: node.deliveredTo?.floor || '',
+        roomName: node.deliveredTo?.roomName || '',
+        sourceCloudUrl: node.cloudUrl || '',
       },
     ]);
     openQueueDrawer();
-    toast('已加入 Banana 4K 队列', 'success');
+    toast('已加入 Muse 放大队列，同步后自动放大并交交互师', 'success');
   } else if (action === 'annotate') {
     annotator.open(node);
   } else if (action === 'compare') {
@@ -2358,6 +2366,7 @@ function renderTasks() {
   const modeMap = {
     banana_render: 'Banana 3 直出',
     upscale_4k: 'Banana 4K 放大',
+    muse_upscale: 'Muse 放大',
     photo_enhance_4k: '4K 光影增强',
     redbox_refine_4k: '红框局改 + 4K',
     doubao_render: '豆包 5.5',
@@ -2494,7 +2503,7 @@ function openQueueDrawer(tab = 'queue') {
 }
 
 const annotator = new RedBoxAnnotator({
-  onSave: async ({ node, cleanDataUrl, annotatedDataUrl, annotations, annotationNote, combinedPrompt, queueRender, queueBanana, engine = 'doubao55', resolution = '4K' }) => {
+  onSave: async ({ node, cleanDataUrl, annotatedDataUrl, annotations, annotationNote, combinedPrompt, queueRender, queueBanana, engine = 'banana4k', resolution = '4K' }) => {
     const uploaded = await api(`/api/projects/${state.projectId}/upload`, {
       method: 'POST',
       body: JSON.stringify({ dataUrl: annotatedDataUrl, prefix: 'annotated' }),
