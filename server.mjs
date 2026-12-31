@@ -273,6 +273,76 @@ async function saveTasks(projectId, data) {
   return data;
 }
 
+// ---- 生成任务硬超时（绝不无限卡）----
+// 档位上限 4K：8K 网页接力收尾极易卡死，老板要的是 4K，任何来源的 8K 一律钳到 4K
+const clampResolution = (r) => (r === '8K' ? '4K' : ['1K', '2K', '4K'].includes(r) ? r : '4K');
+const downgradeResolution = (r) => (r === '4K' ? '2K' : r === '2K' ? '1K' : null);
+// 单任务总上限（秒）：含接力网页操作；收尾/无进展单独上限 180s（stage 不更新即判卡）
+const taskHardCapSec = (t) => (t.engine === 'doubao55' ? 240 : t.resolution === '4K' ? 420 : t.resolution === '2K' ? 300 : 240);
+const STAGE_STALE_SEC = 180;
+const MAX_AUTO_RETRIES = 2;
+function pokeStudioBanana(projectId) {
+  fetch('http://127.0.0.1:43388/api/pipeline/trigger-banana', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId }), signal: AbortSignal.timeout(2500),
+  }).catch(() => {});
+}
+// 看门狗：running 任务超总上限或 stage 180s 无进展 → 自动降档重排（最多2次）→ 仍卡标失败
+async function taskWatchdogTick() {
+  let projects = [];
+  try { projects = await listProjects(); } catch { return; }
+  for (const proj of projects) {
+    const projectId = proj.id || proj;
+    let taskData, state;
+    try { taskData = await loadTasks(projectId); state = await loadProject(projectId); } catch { continue; }
+    let changed = false;
+    for (const task of taskData.tasks || []) {
+      if (task.status !== 'running' || task.runner === 'direct') continue;
+      const startedMs = task.startedAt ? new Date(task.startedAt).getTime() : 0;
+      if (!startedMs) continue;
+      const now = Date.now();
+      const elapsedSec = (now - startedMs) / 1000;
+      const stageMs = task.lastStageAt ? new Date(task.lastStageAt).getTime() : startedMs;
+      const staleSec = (now - stageMs) / 1000;
+      const overCap = elapsedSec > taskHardCapSec(task);
+      const stale = staleSec > STAGE_STALE_SEC && elapsedSec > STAGE_STALE_SEC;
+      if (!overCap && !stale) continue;
+      const node = task.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
+      const reason = overCap
+        ? `生成超时（已用 ${Math.round(elapsedSec)}s，上限 ${taskHardCapSec(task)}s，${task.resolution || '4K'}）`
+        : `接力无进展超时（${Math.round(staleSec)}s 未回报，卡在「${task.stageLabel || '生成中'}」）`;
+      const nextRes = downgradeResolution(task.resolution || '4K');
+      task.retryCount = Number(task.retryCount || 0);
+      if (task.retryCount < MAX_AUTO_RETRIES && nextRes) {
+        task.retryCount += 1;
+        task.resolution = nextRes;
+        task.status = 'pending';
+        task.startedAt = null;
+        task.lastStageAt = null;
+        task.stageLabel = `${reason} · 已自动降档 ${nextRes} 重排（第 ${task.retryCount} 次）`;
+        task.error = null;
+        if (node) { node.status = 'queued'; node.resolution = nextRes; node.startedAt = null; node.stageLabel = task.stageLabel; node.error = null; }
+        console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> downgrade ${nextRes} retry ${task.retryCount}`);
+      } else {
+        task.status = 'failed';
+        task.error = `${reason}，已自动重试 ${task.retryCount} 次仍未完成。点卡片「一键重试」再试，或换豆包。`;
+        task.finishedAt = new Date().toISOString();
+        if (node) { node.status = 'failed'; node.error = task.error; }
+        console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> failed`);
+      }
+      changed = true;
+    }
+    if (changed) {
+      await saveProject(projectId, state);
+      await saveTasks(projectId, taskData);
+      broadcast('canvas_updated', { projectId, reason: 'task_watchdog' });
+      broadcast('tasks_updated', { projectId, tasks: taskData.tasks });
+      if ((taskData.tasks || []).some((t) => t.status === 'pending' && t.engine !== 'doubao55')) pokeStudioBanana(projectId);
+    }
+  }
+}
+setInterval(() => { taskWatchdogTick().catch(() => {}); }, 15000);
+
 // Auto-cleanup deleted canvas images (with 45s Undo grace period so Cmd+Z still restores cleanly!)
 const pendingImageDeletions = new Map(); // fullPath -> timeoutId
 const IMAGE_DELETE_GRACE_MS = 45 * 1000;
@@ -778,7 +848,7 @@ async function runGeminiDirectTask(projectId, task, geminiCfg) {
   const started = Date.now();
   try {
     const modelName = task.modelId || geminiCfg.model || 'gemini-nano-banana-3';
-    const resolution = ['1K', '2K', '4K', '8K'].includes(task.resolution) ? task.resolution : '4K'; // 默认4K，全景不糊
+    const resolution = clampResolution(task.resolution); // 默认/上限4K，8K钳到4K防收尾卡死
     const aspectRatio = task.aspectRatio && task.aspectRatio !== 'auto' ? task.aspectRatio : null;
     const thinkingLevel = task.thinkingLevel || 'medium';
     const baseUrl = (geminiCfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
@@ -828,6 +898,7 @@ async function runGeminiDirectTask(projectId, task, geminiCfg) {
 
     const callOnce = async (genCfg) => {
       const resp = await fetch(endpoint, {
+        signal: AbortSignal.timeout(240000), // 直连硬超时，绝不无限等
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -897,6 +968,7 @@ async function runDoubaoDirectTask(projectId, task, doubaoCfg) {
     }
 
     const postDoubao = (b) => fetch(`${baseUrl}/images/generations`, {
+      signal: AbortSignal.timeout(240000),
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1562,8 +1634,8 @@ async function handleApi(req, res, parsedUrl) {
         const agentAutoReady = engine !== 'doubao55' && agentWatchClients.size > 0;
         const doubaoCloudWait = engine === 'doubao55' && !hasDoubaoKey;
         const willAutoRun = directApiReady || agentAutoReady || doubaoCloudWait;
-        const taskResolution = ['1K', '2K', '4K', '8K'].includes(item.resolution) ? item.resolution : (['1K', '2K', '4K', '8K'].includes(hubNode?.resolution) ? hubNode.resolution : '4K');
-        const estimatedSec = engine === 'doubao55' ? 30 : taskResolution === '8K' ? 150 : taskResolution === '4K' ? 90 : 30; // 4K更慢更耗额度
+        const taskResolution = clampResolution(item.resolution || hubNode?.resolution); // 8K自动钳4K
+        const estimatedSec = engine === 'doubao55' ? 30 : taskResolution === '4K' ? 90 : 30; // 4K更慢更耗额度
 
         // First card starts running right away; subsequent cards in a batch enter clean 'waiting_turn' relay state
         const isFirstInRelay = runningCountAlready === 0;
@@ -1621,6 +1693,9 @@ async function handleApi(req, res, parsedUrl) {
           engine,
           mode,
           status: directApiReady || doubaoCloudWait ? (isFirstInRelay ? 'running' : 'pending') : 'pending',
+          runner: directApiReady ? 'direct' : 'relay',
+          retryCount: 0,
+          lastStageAt: initialNodeStatus === 'running' ? new Date().toISOString() : null,
           startedAt: initialNodeStatus === 'running' ? new Date().toISOString() : null,
           estimatedSec,
           hubNodeId: hubNode?.id || item.hubNodeId || null,
@@ -1729,6 +1804,8 @@ async function handleApi(req, res, parsedUrl) {
       if (task) {
         task.status = 'running';
         task.startedAt = new Date().toISOString();
+        task.lastStageAt = task.startedAt;
+        task.resolution = clampResolution(task.resolution);
         if (estimatedSec) task.estimatedSec = Number(estimatedSec);
         if (stageLabel) task.stageLabel = String(stageLabel);
 
@@ -1795,6 +1872,7 @@ async function handleApi(req, res, parsedUrl) {
       const task = (taskData.tasks || []).find((t) => t.id === taskId);
       if (task) {
         if (stageLabel !== undefined) task.stageLabel = String(stageLabel);
+        task.lastStageAt = new Date().toISOString(); // 进展心跳，看门狗据此判卡
         if (estimatedSec) task.estimatedSec = Number(estimatedSec);
         const pNode = task.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
         if (pNode) {
@@ -1804,6 +1882,26 @@ async function handleApi(req, res, parsedUrl) {
         await saveProject(projectId, state);
         await saveTasks(projectId, taskData);
         broadcast('canvas_updated', { projectId, reason: 'task_stage', nodeId: pNode?.id || null });
+      }
+      return sendJson(res, 200, { ok: true, task });
+    }
+
+    // POST cancel a stuck running/pending task (老板手动解卡)
+    if (sub === '/tasks/cancel' && method === 'POST') {
+      const body = await readJsonBody(req);
+      const state = await loadProject(projectId);
+      const taskData = await loadTasks(projectId);
+      const task = (taskData.tasks || []).find((t) => t.id === body.taskId || t.resultNodeId === body.nodeId);
+      if (task && (task.status === 'running' || task.status === 'pending')) {
+        task.status = 'failed';
+        task.error = '已手动取消。可点卡片「一键重试」重新生成（默认 4K）。';
+        task.finishedAt = new Date().toISOString();
+        const pNode = task.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
+        if (pNode) { pNode.status = 'failed'; pNode.error = task.error; }
+        await saveProject(projectId, state);
+        await saveTasks(projectId, taskData);
+        broadcast('canvas_updated', { projectId, reason: 'task_failed', nodeId: pNode?.id || null });
+        broadcast('tasks_updated', { projectId, tasks: taskData.tasks });
       }
       return sendJson(res, 200, { ok: true, task });
     }

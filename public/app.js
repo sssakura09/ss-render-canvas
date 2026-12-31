@@ -41,13 +41,13 @@ const MODEL_OPTIONS = [
   { id: 'banana3', label: 'Nano Banana 3 · 旗舰（1K–8K）', modelId: 'gemini-nano-banana-3', engine: 'banana4k', mode: 'banana_render' },
 ];
 
-const RESOLUTION_OPTIONS = ['1K', '2K', '4K', '8K'];
+const RESOLUTION_OPTIONS = ['1K', '2K', '4K']; // 上限4K：8K接力收尾易卡死
 // Shuai 2026-12-31: 全景太糊，默认 4K；记住上次选择（手动切 2K 推敲后新方案跟随）
 const DEFAULT_RESOLUTION = '4K';
 function lastResolution() {
   try {
     const v = localStorage.getItem('ss-canvas-last-resolution');
-    return RESOLUTION_OPTIONS.includes(v) ? v : DEFAULT_RESOLUTION;
+    return RESOLUTION_OPTIONS.includes(v) ? v : DEFAULT_RESOLUTION; // 旧存的8K自动回落4K
   } catch { return DEFAULT_RESOLUTION; }
 }
 function rememberResolution(v) {
@@ -982,7 +982,8 @@ function renderImageCard(card, node) {
             </div>
             ${
               isRunning
-                ? `<div class="gen-bar-track"><div class="gen-bar-fill" data-bar-for="${node.id}"></div></div>`
+                ? `<div class="gen-bar-track"><div class="gen-bar-fill" data-bar-for="${node.id}"></div></div>
+                   <div class="gen-queued-actions"><button class="hover-btn" data-act="cancel-node">取消任务</button></div>`
                 : isWaitingTurn
                   ? `<div class="gen-bar-track"><div class="gen-bar-fill" style="width:6%;opacity:0.45;"></div></div>`
                   : `<div class="gen-queued-actions">
@@ -1659,6 +1660,9 @@ async function handleNodeAction(node, action) {
       `请使用 render-canvas skill 处理当前方案（projectId: ${state.projectId}）中所有待处理的 Banana 任务（共 ${Math.max(1, pending)} 个，按模型图、氛围参考图参与度与提示词并发生成并回传画布）。`
     );
     toast('已复制触发指令，直接粘贴发给 Antigravity 立即开始出图', 'success');
+  } else if (action === 'cancel-node') {
+    await api(`/api/projects/${state.projectId}/tasks/cancel`, { method: 'POST', body: JSON.stringify({ nodeId: node.id, taskId: node.taskId || '' }) });
+    toast('任务已取消，卡片上可一键重试', 'warn');
   } else if (action === 'retry-node') {
     const oldTask = state.tasks.find((t) => t.id === node.taskId || t.resultNodeId === node.id);
     if (!oldTask) return toast('未找到原任务参数，请从提示词节点重新生成', 'warn');
@@ -1946,7 +1950,7 @@ async function _runPromptHubInner(hubNode) {
   const chosenThink = hubNode.thinkingLevel || 'medium';
   const batchTasks = readyModels.map((mNode) => {
     const hasAnn = Array.isArray(mNode.annotations) && mNode.annotations.length > 0;
-    const resolvedMode = hasAnn ? 'redbox_refine_4k' : chosenRes === '4K' || chosenRes === '8K' ? 'upscale_4k' : 'banana_render';
+    const resolvedMode = hasAnn ? 'redbox_refine_4k' : chosenRes === '4K' ? 'upscale_4k' : 'banana_render';
     return {
       hubNodeId: hubNode.id,
       sourceNodeId: mNode.id,
@@ -2680,7 +2684,7 @@ setInterval(() => {
       cdEl.textContent =
         elapsed < est
           ? `已用 ${elapsed.toFixed(1)}s · 预计还剩 ~${remaining.toFixed(1)}s`
-          : `已用 ${elapsed.toFixed(1)}s · 正在高清解码收尾…`;
+          : elapsed > 420 ? `已用 ${elapsed.toFixed(0)}s · 超过上限，系统将自动降档重试或标失败（也可点取消任务）` : `已用 ${elapsed.toFixed(1)}s · 收尾中（无进展 180s 将自动降档重试）`;
     }
     const barEl = nodesLayer.querySelector(`[data-bar-for="${n.id}"]`);
     if (barEl) barEl.style.width = `${pct}%`;
