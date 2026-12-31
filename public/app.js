@@ -441,7 +441,7 @@ function applyViewport({ fast = false } = {}) {
 
   if (scale !== lastAppliedScale) {
     lastAppliedScale = scale;
-    zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+    zoomLabel.textContent = scale < 0.1 ? `${(scale * 100).toFixed(1)}%` : `${Math.round(scale * 100)}%`;
     // Adaptive edge stroke: fine & crisp when zoomed in, bold & high-contrast when zoomed out
     const s = Math.max(0.15, scale || 1);
     const targetScreenStroke = s < 1 ? Math.min(3.8, 1.75 + (1 - s) * 2.8) : Math.max(1.25, 1.75 / Math.pow(s, 0.35));
@@ -2240,20 +2240,28 @@ function closeDoubaoPanel(silent = false) {
   requestAnimationFrame(renderMinimap);
 }
 
-async function uploadImageFiles(files, kind = 'source') {
+function viewCenterWorld(){const r=getViewportRect();return screenToWorld(r.left+r.width/2,r.top+r.height/2);}
+async function uploadImageFiles(files, kind = 'source', anchor = null) {
   const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
   if (!list.length) return;
-  for (const file of list) {
+  const center = anchor || viewCenterWorld();
+  const cols = Math.ceil(Math.sqrt(list.length));
+  const addedIds = [];
+  for (let idx = 0; idx < list.length; idx++) {
+    const file = list[idx];
     const dataUrl = await fileToDataUrl(file);
     const uploaded = await api(`/api/projects/${state.projectId}/upload`, {
       method: 'POST',
       body: JSON.stringify({ dataUrl, prefix: kind }),
     });
     const baseName = (file.name || '').replace(/\.[^.]+$/, '') || (kind === 'reference' ? '氛围参考' : '模型截图');
-    const col = state.nodes.length % 3;
-    const row = Math.floor(state.nodes.length / 3);
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const rows = Math.ceil(list.length / cols);
+    const nodeId = `node_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+    addedIds.push(nodeId);
     state.nodes.push({
-      id: `node_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: nodeId,
       kind,
       title: baseName.slice(0, 24),
       imageUrl: uploaded.imageUrl,
@@ -2263,15 +2271,17 @@ async function uploadImageFiles(files, kind = 'source') {
           ? { lighting: true, atmosphere: true, material: false, furniture: false, strength: 70 }
           : undefined,
       refNote: '',
-      x: 100 + col * 350,
-      y: 80 + row * 360,
+      x: Math.round(center.x - 148 + (col - (cols - 1) / 2) * 330),
+      y: Math.round(center.y - 160 + (row - (rows - 1) / 2) * 360),
       width: 296,
       createdAt: new Date().toISOString(),
     });
   }
+  state.selectedIds.clear();
+  for (const id of addedIds) state.selectedIds.add(id);
   renderNodes();
   scheduleSave();
-  toast(`已添加 ${list.length} 张图片`, 'success');
+  toast(`已添加 ${list.length} 张图片（在当前视野）`, 'success');
 }
 
 async function replaceNodeImage(nodeId, file) {
@@ -2775,7 +2785,7 @@ function bindEvents() {
         return;
       }
     }
-    await uploadImageFiles(files, 'source');
+    await uploadImageFiles(files, 'source', screenToWorld(e.clientX, e.clientY));
   });
 
   // Paste external screenshots OR copied multi-select canvas cards (Cmd/Ctrl + V)
@@ -3062,7 +3072,7 @@ function bindEvents() {
         : Math.max(-120, Math.min(120, e.deltaY));
       const factor = Math.exp(-delta * (isPinch ? 0.01 : 0.0022));
       const prev = state.viewport.scale;
-      const next = Math.min(3.5, Math.max(0.15, prev * factor));
+      const next = Math.min(50, Math.max(0.02, prev * factor)); // 近乎无限缩放，极值防数值爆炸
       const wx = (cx - state.viewport.x) / prev;
       const wy = (cy - state.viewport.y) / prev;
       state.viewport.scale = next;
