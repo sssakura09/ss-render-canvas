@@ -27,7 +27,7 @@ const PROMPT_PRESETS = [
     text: '意式极简轻奢室内夜景效果图，严格保持原空间结构与家具布局，深色木饰面与哑光石材背景墙，3000K 隐藏式线性洗墙灯带与重点射灯层次，窗外暮色蓝调',
   },
   {
-    title: 'Banana 4K 忠实超清放大',
+    title: '忠实超清放大（Muse 默认）',
     text: '严格保持原图构图、建筑结构、家具款式与光影关系完全不变，进行 4K 超高清建筑摄影级细节重构，增强天然木纹、布艺织物、石材肌理与柔和阴影过渡，去除AI塑料感',
   },
   {
@@ -2375,7 +2375,7 @@ function renderTasks() {
   }
   const modeMap = {
     banana_render: 'Banana 3 直出',
-    upscale_4k: 'Banana 4K 放大',
+    upscale_4k: 'Banana 4K 放大（手动）',
     muse_upscale: 'Muse 放大',
     photo_enhance_4k: '4K 光影增强',
     redbox_refine_4k: '红框局改 + 4K',
@@ -3392,8 +3392,10 @@ function bindEvents() {
           sourceNodeId: modelNode.id,
           referenceNodeId: refNode?.imageUrl ? refNode.id : null,
           referenceControls: refNode?.imageUrl ? refNode.refControls : null,
-          engine: 'banana4k',
+          engine: mode === 'muse_upscale' ? 'muse_upscale' : 'banana4k',
           mode,
+          channel: mode === 'muse_upscale' ? 'muse' : '',
+          manualEngine: mode === 'upscale_4k' ? 'banana' : '',
           resolution: n.resolution || lastResolution(),
           prompt: n.prompt?.trim() || PROMPT_PRESETS[0].text,
           assembledPrompt: assembleHubPrompt(n),
@@ -3402,8 +3404,14 @@ function bindEvents() {
       } else if (n.imageUrl) {
         tasks.push({
           sourceNodeId: n.id,
-          engine: 'banana4k',
+          engine: mode === 'muse_upscale' ? 'muse_upscale' : 'banana4k',
           mode,
+          channel: mode === 'muse_upscale' ? 'muse' : '',
+          manualEngine: mode === 'upscale_4k' ? 'banana' : '',
+          archProjectId: n.deliveredTo?.projectId || state.linkedArchProjectId || '',
+          floor: n.deliveredTo?.floor || '',
+          roomName: n.deliveredTo?.roomName || '',
+          sourceCloudUrl: n.cloudUrl || '',
           resolution: lastResolution(),
           prompt: n.prompt?.trim() || (mode === 'banana_render' ? PROMPT_PRESETS[0].text : PROMPT_PRESETS[4].text),
           assembledPrompt: n.prompt?.trim() || '',

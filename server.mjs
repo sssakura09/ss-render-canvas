@@ -296,6 +296,18 @@ async function taskWatchdogTick() {
     let taskData, state;
     try { taskData = await loadTasks(projectId); state = await loadProject(projectId); } catch { continue; }
     let changed = false;
+    // Shuai 2026-12-31: 放大默认 Muse。旧入口排队的 Banana 放大（pending、无手动标记）自动迁移 muse_upscale
+    for (const task of taskData.tasks || []) {
+      if (task.status === 'pending' && task.mode === 'upscale_4k' && task.engine !== 'muse_upscale' && task.manualEngine !== 'banana') {
+        task.engine = 'muse_upscale'; task.mode = 'muse_upscale'; task.channel = 'muse'; task.modelId = '';
+        task.stageLabel = '等待 Muse 放大（同步后处理，放大完自动交交互师）'; task.error = null;
+        const node = task.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
+        if (node) { node.kind = 'muse_upscale'; node.model = 'Muse 放大'; node.title = node.title.replace(/^Banana 4K/, 'Muse 放大'); node.stageLabel = task.stageLabel; node.status = 'queued'; }
+        for (const e of state.edges || []) if (e.to === task.resultNodeId) e.label = 'Muse 放大';
+        changed = true;
+        console.log(`[upscale-migrate] ${projectId} ${task.id} Banana放大 -> Muse放大`);
+      }
+    }
     for (const task of taskData.tasks || []) {
       if (task.status !== 'running' || task.runner === 'direct' || task.engine === 'muse_upscale') continue; // Muse放大等同步处理，不判卡
       const startedMs = task.startedAt ? new Date(task.startedAt).getTime() : 0;
@@ -342,7 +354,7 @@ async function taskWatchdogTick() {
       await saveTasks(projectId, taskData);
       broadcast('canvas_updated', { projectId, reason: 'task_watchdog' });
       broadcast('tasks_updated', { projectId, tasks: taskData.tasks });
-      if ((taskData.tasks || []).some((t) => t.status === 'pending' && t.engine !== 'doubao55')) pokeStudioBanana(projectId);
+      if ((taskData.tasks || []).some((t) => t.status === 'pending' && t.engine !== 'doubao55' && t.engine !== 'muse_upscale')) pokeStudioBanana(projectId);
     }
   }
 }
@@ -1697,8 +1709,10 @@ async function handleApi(req, res, parsedUrl) {
         const originModelNode = sourceNode ? traceOriginModelNode(state, sourceNode.id) : null;
         const hasDistinctOrigin = Boolean(originModelNode && sourceNode && originModelNode.id !== sourceNode.id);
 
-        const engine = item.engine || 'banana4k';
-        const mode = item.mode || 'upscale_4k';
+        // 放大默认 Muse：mode=upscale_4k 且未显式 manualEngine=banana 的一律 muse_upscale（Banana 仅手动可选）
+        const isUpscaleReq = !item.mode || item.mode === 'upscale_4k' || item.mode === 'muse_upscale';
+        const engine = isUpscaleReq && item.manualEngine !== 'banana' ? 'muse_upscale' : (item.engine || 'banana4k');
+        const mode = engine === 'muse_upscale' ? 'muse_upscale' : (item.mode || 'upscale_4k');
         const isMuseUpscale = engine === 'muse_upscale';
         const directApiReady = !isMuseUpscale && ((engine === 'doubao55' && hasDoubaoKey) || (engine !== 'doubao55' && hasGeminiKey));
         const agentAutoReady = !isMuseUpscale && engine !== 'doubao55' && agentWatchClients.size > 0;
@@ -1798,6 +1812,7 @@ async function handleApi(req, res, parsedUrl) {
           resultNodeId: placeholderNode.id,
           resultImagePath: null,
           channel: isMuseUpscale ? 'muse' : item.channel || '',
+          manualEngine: item.manualEngine || '',
           archProjectId: item.archProjectId || sourceNode?.deliveredTo?.projectId || '',
           floor: item.floor || sourceNode?.deliveredTo?.floor || '',
           roomName: item.roomName || sourceNode?.deliveredTo?.roomName || '',

@@ -41,3 +41,7 @@
 ## 6. AI Studio 网页接力（2026-12-31）
 - 网页接力任务（channel=aistudio-web / stageLabel 含「AI Studio 网页」）看门狗只认总上限，超时同档重试不降档（会员不限量），失败注明卡住步名。
 - finalize 校验成品实际像素（PNG/JPEG/WebP 头解析），未达档位标 resolutionWarning。
+
+## 7. 放大默认 Muse（2026-12-31，Shuai 纠正）
+- 所有放大入口默认 muse_upscale：节点「放大」按钮、批量栏默认选项、server 入队归一化（mode=upscale_4k 且无 manualEngine=banana 一律转 Muse）。Banana 4K 放大仅批量栏手动选。
+- 已排队 pending 的旧 Banana 放大任务由看门狗自动迁移为 Muse（节点/连线同步改名），running 的不动。合并勿改回 Banana 默认。
