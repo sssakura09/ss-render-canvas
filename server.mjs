@@ -305,13 +305,16 @@ async function taskWatchdogTick() {
       const stageMs = task.lastStageAt ? new Date(task.lastStageAt).getTime() : startedMs;
       const staleSec = (now - stageMs) / 1000;
       const overCap = elapsedSec > taskHardCapSec(task);
-      const stale = staleSec > STAGE_STALE_SEC && elapsedSec > STAGE_STALE_SEC;
+      // AI Studio 网页接力：browser 子代理执行期间主代理被阻塞、无法 stage 心跳，
+      // 故不以 stage 无进展判卡，只认总上限；且网页端会员额度不限，超时同档重试不降档
+      const isWebRelay = task.channel === 'aistudio-web' || /AI Studio 网页/.test(task.stageLabel || '');
+      const stale = !isWebRelay && staleSec > STAGE_STALE_SEC && elapsedSec > STAGE_STALE_SEC;
       if (!overCap && !stale) continue;
       const node = task.resultNodeId ? state.nodes.find((n) => n.id === task.resultNodeId) : null;
       const reason = overCap
         ? `生成超时（已用 ${Math.round(elapsedSec)}s，上限 ${taskHardCapSec(task)}s，${task.resolution || '4K'}）`
         : `接力无进展超时（${Math.round(staleSec)}s 未回报，卡在「${task.stageLabel || '生成中'}」）`;
-      const nextRes = downgradeResolution(task.resolution || '4K');
+      const nextRes = isWebRelay ? (task.resolution || '4K') : downgradeResolution(task.resolution || '4K');
       task.retryCount = Number(task.retryCount || 0);
       if (task.retryCount < MAX_AUTO_RETRIES && nextRes) {
         task.retryCount += 1;
@@ -319,10 +322,12 @@ async function taskWatchdogTick() {
         task.status = 'pending';
         task.startedAt = null;
         task.lastStageAt = null;
-        task.stageLabel = `${reason} · 已自动降档 ${nextRes} 重排（第 ${task.retryCount} 次）`;
+        task.stageLabel = isWebRelay
+          ? `${reason}，卡在「${task.stageLabel || '生成中'}」· 已同档 ${nextRes} 新开会话重排（第 ${task.retryCount} 次，网页端额度不限不降档）`
+          : `${reason} · 已自动降档 ${nextRes} 重排（第 ${task.retryCount} 次）`;
         task.error = null;
         if (node) { node.status = 'queued'; node.resolution = nextRes; node.startedAt = null; node.stageLabel = task.stageLabel; node.error = null; }
-        console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> downgrade ${nextRes} retry ${task.retryCount}`);
+        console.log(`[watchdog] ${projectId} ${task.id} ${reason} -> retry ${nextRes} #${task.retryCount}`);
       } else {
         task.status = 'failed';
         task.error = `${reason}，已自动重试 ${task.retryCount} 次仍未完成。点卡片「一键重试」再试，或换豆包。`;
@@ -714,6 +719,33 @@ function traceOriginModelNode(state, startNodeId) {
 }
 
 // Helper: finalize a task & update its live placeholder card (or create one if missing)
+
+// 解析成品图实际像素（PNG/JPEG/WebP 头），防低清截图冒充 4K 交付
+function imageDimensions(buf) {
+  try {
+    if (buf.length > 24 && buf.toString('ascii', 1, 4) === 'PNG')
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    if (buf.length > 30 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+      const fmt = buf.toString('ascii', 12, 16);
+      if (fmt === 'VP8X') return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+      if (fmt === 'VP8L') { const b = buf.readUInt32LE(21); return { width: 1 + (b & 0x3fff), height: 1 + ((b >> 14) & 0x3fff) }; }
+      if (fmt === 'VP8 ') return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    }
+    if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+      let off = 2;
+      while (off + 9 < buf.length) {
+        if (buf[off] !== 0xff) break;
+        const marker = buf[off + 1], len = buf.readUInt16BE(off + 2);
+        if ([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker))
+          return { width: buf.readUInt16BE(off + 7), height: buf.readUInt16BE(off + 5) };
+        off += 2 + len;
+      }
+    }
+  } catch {}
+  return null;
+}
+const RES_LONG_EDGE = { '1K': 1024, '2K': 2048, '4K': 3840 };
+
 async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext = '.png', title, model, tags, note, error, elapsedMs, tokenCount, providerLabel }) {
   const state = await loadProject(projectId);
   const taskData = await loadTasks(projectId);
@@ -750,6 +782,13 @@ async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext 
   } else {
     throw new Error(`Result image not found: ${imagePath}`);
   }
+
+  const dims = imageDimensions(await fsp.readFile(destPath).catch(() => Buffer.alloc(0)));
+  const wantRes = clampResolution(task?.resolution || '4K');
+  const longEdge = dims ? Math.max(dims.width, dims.height) : 0;
+  const underRes = !!(dims && task?.engine !== 'doubao55' && longEdge < RES_LONG_EDGE[wantRes] * 0.8);
+  const resNote = dims ? `实际 ${dims.width}×${dims.height}${underRes ? `，未达 ${wantRes}（疑似截图取图）` : ''}` : '';
+  if (underRes && providerLabel && !providerLabel.includes('实际')) providerLabel = `${providerLabel} · ${resNote}`;
 
   const isDoubao = task?.engine === 'doubao55';
   const isBananaDirect = task?.mode === 'banana_render';
@@ -819,9 +858,13 @@ async function finalizeTaskResult(projectId, taskId, { imagePath, imageBuf, ext 
     }
   }
 
+  if (dims) { targetNode.actualWidth = dims.width; targetNode.actualHeight = dims.height; }
+  targetNode.resolutionWarning = underRes ? resNote : null;
   if (parentNode) parentNode.status = 'done';
   if (task) {
     task.status = 'done';
+    if (dims) { task.actualWidth = dims.width; task.actualHeight = dims.height; }
+    task.resolutionWarning = underRes ? resNote : null;
     task.resultNodeId = targetNode.id;
     task.resultImagePath = destPath;
     task.elapsedMs = computedElapsedMs;
@@ -1866,11 +1909,12 @@ async function handleApi(req, res, parsedUrl) {
     // POST live stage label update for a running task (e.g. automatic failover to AI Studio Web side-browser)
     if (sub === '/tasks/stage' && method === 'POST') {
       const body = await readJsonBody(req);
-      const { taskId, stageLabel, estimatedSec } = body;
+      const { taskId, stageLabel, estimatedSec, channel } = body;
       const state = await loadProject(projectId);
       const taskData = await loadTasks(projectId);
       const task = (taskData.tasks || []).find((t) => t.id === taskId);
       if (task) {
+        if (channel) task.channel = String(channel);
         if (stageLabel !== undefined) task.stageLabel = String(stageLabel);
         task.lastStageAt = new Date().toISOString(); // 进展心跳，看门狗据此判卡
         if (estimatedSec) task.estimatedSec = Number(estimatedSec);

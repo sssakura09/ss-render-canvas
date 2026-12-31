@@ -37,3 +37,7 @@
 - 档位上限 4K：入队/直连/前端选项一律钳 8K→4K，旧存 8K 回落 4K。勿加回 8K。
 - server 看门狗每 15s 扫 running 接力任务：总上限 4K 420s/2K 300s/1K·豆包 240s，或 stage 180s 无心跳 → 自动降档重排（4K→2K→1K，最多 2 次）并 poke studio；仍卡标 failed，卡片显示原因+一键重试。直连 fetch 240s 硬超时。
 - `POST /tasks/cancel` 手动取消卡住任务；运行卡有「取消任务」按钮。worker 须用 stage 接口报进展（心跳）。
+
+## 6. AI Studio 网页接力（2026-12-31）
+- 网页接力任务（channel=aistudio-web / stageLabel 含「AI Studio 网页」）看门狗只认总上限，超时同档重试不降档（会员不限量），失败注明卡住步名。
+- finalize 校验成品实际像素（PNG/JPEG/WebP 头解析），未达档位标 resolutionWarning。
